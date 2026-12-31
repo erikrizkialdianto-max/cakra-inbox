@@ -23,6 +23,7 @@ import {
   Users,
 } from "lucide-react";
 import { AUTOMATION_RULES, CANNED_RESPONSES, INITIAL_CONVERSATIONS, SALES_AREAS } from "@/lib/data";
+import { buildTabulasiRows, exportTabulasiCsv, exportTabulasiPdf, exportTabulasiXlsx } from "@/lib/tabulasi-export";
 import type { AutomationRule, Conversation, ConvStatus, SourceChannel } from "@/lib/types";
 
 const SOURCE_META: Record<SourceChannel, { label: string; chip: string }> = {
@@ -36,6 +37,7 @@ const SOURCE_META: Record<SourceChannel, { label: string; chip: string }> = {
 const STATUS_META: Record<ConvStatus, string> = {
   new: "Baru",
   ai: "AI menjawab",
+  "ai-review": "Menunggu persetujuan AI",
   human: "Ditangani agen",
   followup: "Follow-up",
   closed: "Selesai",
@@ -45,6 +47,7 @@ const FILTERS: Array<{ key: ConvStatus | "all"; label: string }> = [
   { key: "all", label: "Semua" },
   { key: "new", label: "Baru" },
   { key: "ai", label: "AI" },
+  { key: "ai-review", label: "Persetujuan AI" },
   { key: "human", label: "Agen" },
   { key: "followup", label: "Follow-up" },
   { key: "closed", label: "Selesai" },
@@ -67,11 +70,12 @@ export default function CakraInboxPage() {
     try {
       const res = await fetch("/api/inbox/conversations", { cache: "no-store" });
       if (!res.ok) return;
-      const j = (await res.json()) as { conversations?: Conversation[] };
+      const j = (await res.json()) as { conversations?: Conversation[]; automationRules?: AutomationRule[] };
       if (Array.isArray(j.conversations)) {
         liveRef.current = true;
         setLive(true);
         setConversations(j.conversations);
+        if (Array.isArray(j.automationRules)) setRules(j.automationRules);
       }
     } catch {
       /* gateway belum terhubung — demo lokal tetap tampil */
@@ -89,7 +93,9 @@ export default function CakraInboxPage() {
   const [draft, setDraft] = useState("");
   const [rules, setRules] = useState<AutomationRule[]>(AUTOMATION_RULES);
   const [rightTab, setRightTab] = useState<"customer" | "automations" | "areas">("customer");
-  const [mainView, setMainView] = useState<"inbox" | "analytics" | "settings">("inbox");
+  const [bellOpen, setBellOpen] = useState(false);
+  const [mainView, setMainView] = useState<"inbox" | "contacts" | "analytics" | "ai" | "settings">("inbox");
+  const [contactQuery, setContactQuery] = useState("");
   const [wa, setWa] = useState<{ state: string; qrDataUrl: string | null; phone: string | null }>({
     state: "offline",
     qrDataUrl: null,
@@ -146,12 +152,65 @@ export default function CakraInboxPage() {
       unread: conversations.reduce((a, c) => a + c.unread, 0),
       aiHandled: conversations.filter((c) => c.status === "ai").length,
       followup: conversations.filter((c) => c.status === "followup").length,
+      pendingAi: conversations.filter((c) => c.pendingAiDraft).length,
       bySource,
     };
   }, [conversations]);
 
+  /** Item notifikasi lonceng: pesan belum dibaca, draf AI menunggu, follow-up. */
+  const notifications = useMemo(() => {
+    const items: Array<{ id: string; conversationId: string; title: string; message: string }> = [];
+    for (const c of conversations) {
+      if (c.unread > 0) {
+        items.push({
+          id: `${c.id}-unread`,
+          conversationId: c.id,
+          title: `${c.customer} — ${c.unread} pesan baru`,
+          message: c.messages[c.messages.length - 1]?.text ?? "",
+        });
+      }
+      if (c.pendingAiDraft) {
+        items.push({
+          id: `${c.id}-ai`,
+          conversationId: c.id,
+          title: `Draf AI ${c.customer} menunggu persetujuan`,
+          message: c.pendingAiDraft.text.slice(0, 90),
+        });
+      }
+      if (c.status === "followup") {
+        items.push({
+          id: `${c.id}-followup`,
+          conversationId: c.id,
+          title: `Follow-up: ${c.customer}`,
+          message: `${c.category} · ${c.city || "kota belum terbaca"} — perlu ditindaklanjuti.`,
+        });
+      }
+    }
+    return items;
+  }, [conversations]);
+  const notificationCount = notifications.length;
+
   const mutate = (id: string, fn: (c: Conversation) => Conversation) =>
     setConversations((prev) => prev.map((c) => (c.id === id ? fn(c) : c)));
+
+  /** Patch tersimpan di server; optimis hanya bila server menolak (tetap tampil, polling menyelaraskan). */
+  const patchConversation = useCallback(
+    async (id: string, patch: Partial<Conversation>) => {
+      mutate(id, (c) => ({ ...c, ...patch }));
+      if (!liveRef.current) return;
+      try {
+        const res = await fetch(`/api/inbox/conversations/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        if (!res.ok) void loadLive();
+      } catch {
+        void loadLive();
+      }
+    },
+    [loadLive],
+  );
 
   const sendingRef = useRef(false);
   const sendMessage = async () => {
@@ -196,14 +255,17 @@ export default function CakraInboxPage() {
 
   const setStatus = (status: ConvStatus) => {
     if (!active) return;
-    mutate(active.id, (c) => ({ ...c, status, unread: 0 }));
+    void patchConversation(active.id, { status, unread: 0 });
   };
 
   const assignArea = (area: string) => {
     if (!active) return;
     const found = SALES_AREAS.find((s) => s.area === area);
     if (!found) return;
-    mutate(active.id, (c) => ({ ...c, assignee: found.supervisor, labels: [...new Set([...c.labels, "routing-area"])] }));
+    void patchConversation(active.id, {
+      assignee: found.supervisor,
+      labels: [...new Set([...active.labels, "routing-area"])],
+    });
   };
 
   return (
@@ -219,9 +281,9 @@ export default function CakraInboxPage() {
         {[
           { icon: Inbox, label: "Inbox", view: "inbox" as const, active: mainView === "inbox" },
           { icon: MessageCircle, label: "Chat", view: "inbox" as const, active: false },
-          { icon: Users, label: "Kontak", view: "inbox" as const, active: false },
+          { icon: Users, label: "Kontak", view: "contacts" as const, active: mainView === "contacts" },
           { icon: BarChart3, label: "Analitik", view: "analytics" as const, active: mainView === "analytics" },
-          { icon: Bot, label: "AI Captain", view: "inbox" as const, active: false },
+          { icon: Bot, label: "AI Captain", view: "ai" as const, active: mainView === "ai" },
           { icon: Settings, label: "Setting", view: "settings" as const, active: mainView === "settings" },
         ].map(({ icon: Icon, label, view, active: isActive }) => (
           <button
@@ -254,10 +316,45 @@ export default function CakraInboxPage() {
           >
             <LogOut className="size-5" />
           </button>
-          <button title="Notifikasi" className="relative flex size-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100">
-            <Bell className="size-5" />
-            {stats.followup > 0 && <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-rose-500" />}
-          </button>
+          <div className="relative">
+            <button
+              title="Notifikasi"
+              onClick={() => setBellOpen((v) => !v)}
+              className="relative flex size-11 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100"
+            >
+              <Bell className="size-5" />
+              {notificationCount > 0 && (
+                <span className="absolute right-1 top-1 flex min-w-4 items-center justify-center rounded-full bg-rose-500 px-0.5 font-mono text-[9px] font-bold text-white">
+                  {notificationCount > 99 ? "99+" : notificationCount}
+                </span>
+              )}
+            </button>
+            {bellOpen && (
+              <div className="absolute bottom-0 left-[calc(100%+10px)] z-40 w-80 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
+                <p className="px-2 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Notifikasi
+                </p>
+                {notifications.length === 0 ? (
+                  <p className="px-2 py-3 text-sm text-slate-500">Tidak ada pemberitahuan baru.</p>
+                ) : (
+                  notifications.map((n) => (
+                    <button
+                      key={n.id}
+                      onClick={() => {
+                        setActiveId(n.conversationId);
+                        setMainView("inbox");
+                        setBellOpen(false);
+                      }}
+                      className="w-full rounded-lg px-2 py-2 text-left hover:bg-slate-50"
+                    >
+                      <p className="text-sm font-medium text-slate-800">{n.title}</p>
+                      <p className="truncate text-xs text-muted-foreground">{n.message}</p>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
           <div className="flex size-9 items-center justify-center rounded-full bg-brand-700 text-xs font-bold text-white">ER</div>
         </div>
       </aside>
@@ -265,7 +362,94 @@ export default function CakraInboxPage() {
       {/* ── Tampilan lain (Analitik / Setting) ───────────────────────────── */}
       {mainView !== "inbox" && (
         <section className="min-w-0 flex-1 overflow-y-auto bg-white px-6 py-6">
-          {mainView === "analytics" ? (
+          {mainView === "contacts" ? (
+            <div className="mx-auto max-w-4xl">
+              <h2 className="flex items-center gap-2 text-lg font-bold">
+                <Users className="size-5 text-brand-600" /> Kontak Prospek
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Satu baris per nomor pelanggan — klik “Buka” untuk membuka percakapannya di Inbox.
+              </p>
+              <div className="relative mt-4 max-w-md">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={contactQuery}
+                  onChange={(e) => setContactQuery(e.target.value)}
+                  placeholder="Cari nama, nomor, atau kota…"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm outline-none focus:border-brand-400"
+                />
+              </div>
+              <div className="mt-4 space-y-2">
+                {conversations
+                  .filter((c) => {
+                    const q = contactQuery.trim().toLowerCase();
+                    return !q || `${c.customer} ${c.phone} ${c.city}`.toLowerCase().includes(q);
+                  })
+                  .map((c) => (
+                    <div key={c.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 px-4 py-3">
+                      <div className="flex size-10 items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-brand-700 text-sm font-bold text-white">
+                        {initials(c.customer)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold">{c.customer}</p>
+                        <p className="font-mono text-[11px] tabular-nums text-slate-500">
+                          {c.phone} · {c.city || "kota belum terbaca"} · {SOURCE_META[c.source].label}
+                        </p>
+                      </div>
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">{c.category}</span>
+                      <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">{STATUS_META[c.status]}</span>
+                      <button
+                        onClick={() => {
+                          setActiveId(c.id);
+                          setMainView("inbox");
+                        }}
+                        className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+                      >
+                        Buka
+                      </button>
+                    </div>
+                  ))}
+                {conversations.length === 0 && (
+                  <p className="rounded-xl border border-dashed p-8 text-center text-sm text-slate-400">Belum ada kontak prospek.</p>
+                )}
+              </div>
+            </div>
+          ) : mainView === "ai" ? (
+            <div className="mx-auto max-w-3xl space-y-4">
+              <h2 className="flex items-center gap-2 text-lg font-bold">
+                <Bot className="size-5 text-brand-600" /> AI Captain — OnPrem
+              </h2>
+              <p className="text-sm text-slate-500">
+                Agen AI menyusun draf balasan dari dokumen OnPrem yang bersitasi. Draf tidak pernah terkirim
+                otomatis — agen manusia meninjau lalu menekan Setujui &amp; Kirim di inbox.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <p className="font-mono text-2xl font-bold tabular-nums">{stats.pendingAi}</p>
+                  <p className="mt-1 text-xs text-slate-500">Draf AI menunggu persetujuan</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <p className="font-mono text-2xl font-bold tabular-nums">{conversations.reduce((a, c) => a + c.messages.filter((m) => m.role === "ai").length, 0)}</p>
+                  <p className="mt-1 text-xs text-slate-500">Balasan AI terkirim</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <p className="font-mono text-2xl font-bold tabular-nums">{conversations.filter((c) => c.status === "followup").length}</p>
+                  <p className="mt-1 text-xs text-slate-500">Menunggu tindak lanjut manusia</p>
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-5 text-sm text-slate-600">
+                <p className="font-semibold text-slate-800">Cara kerjanya</p>
+                <ol className="mt-2 list-decimal space-y-1.5 pl-5 leading-relaxed">
+                  <li>Pesan pelanggan diterima soket CakraInbox dan diklasifikasikan (Ref, kota, kategori).</li>
+                  <li>OnPrem AI menyusun draf dari dokumen syarat/katalog dengan sitasi dan skor relevansi.</li>
+                  <li>Agen meninjau draf di inbox lalu menekan Setujui &amp; Kirim, mengeditnya, atau menolaknya.</li>
+                </ol>
+                <p className="mt-3 text-xs text-slate-400">
+                  Aktif/nonaktif agen diatur dari env server `AI_AGENT_ENABLED` — aktivasi membutuhkan restart CakraInbox.
+                </p>
+              </div>
+            </div>
+          ) : mainView === "analytics" ? (
             <div className="mx-auto max-w-3xl">
               <h2 className="flex items-center gap-2 text-lg font-bold">
                 <TrendingUp className="size-5 text-brand-600" /> Analitik Sumber Prospek
@@ -299,6 +483,27 @@ export default function CakraInboxPage() {
                     })}
                   </tbody>
                 </table>
+              </div>
+              <div className="mt-5 flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-slate-700">Export tabulasi ({conversations.length} pelanggan):</span>
+                <button
+                  onClick={() => void exportTabulasiXlsx(buildTabulasiRows(conversations))}
+                  className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                >
+                  Excel (.xlsx)
+                </button>
+                <button
+                  onClick={() => void exportTabulasiPdf(buildTabulasiRows(conversations))}
+                  className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+                >
+                  PDF
+                </button>
+                <button
+                  onClick={() => exportTabulasiCsv(buildTabulasiRows(conversations))}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  CSV
+                </button>
               </div>
             </div>
           ) : (
@@ -408,8 +613,8 @@ export default function CakraInboxPage() {
             <p className="text-[11px] text-slate-500">Percakapan</p>
           </div>
           <div>
-            <p className="font-mono text-lg font-bold tabular-nums text-brand-600">{stats.aiHandled}</p>
-            <p className="text-[11px] text-slate-500">Dijawab AI</p>
+            <p className="font-mono text-lg font-bold tabular-nums text-brand-600">{stats.pendingAi}</p>
+            <p className="text-[11px] text-slate-500">Menunggu persetujuan AI</p>
           </div>
           <div>
             <p className="font-mono text-lg font-bold tabular-nums text-amber-600">{stats.followup}</p>
@@ -426,7 +631,7 @@ export default function CakraInboxPage() {
               key={c.id}
               onClick={() => {
                 setActiveId(c.id);
-                mutate(c.id, (x) => ({ ...x, unread: 0 }));
+                if (c.unread > 0) void patchConversation(c.id, { unread: 0 });
               }}
               className={`flex w-full gap-3 border-b border-slate-100 px-4 py-3 text-left transition hover:bg-slate-50 ${
                 c.id === activeId ? "bg-brand-50" : ""
@@ -527,6 +732,50 @@ export default function CakraInboxPage() {
                 </div>
               ))}
             </div>
+
+            {active.pendingAiDraft && (
+              <div className="border-t border-brand-200 bg-brand-50 px-5 py-3">
+                <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-brand-800">
+                  <Bot className="size-3.5" /> Draf AI menunggu persetujuan — belum terkirim
+                  <span className="font-mono font-normal tabular-nums text-brand-500">
+                    · {active.pendingAiDraft.citations} sitasi · skor {active.pendingAiDraft.confidence.toFixed(2)}
+                  </span>
+                </p>
+                <p className="mb-2 whitespace-pre-wrap rounded-lg border border-brand-200 bg-white px-3 py-2 text-sm text-slate-700">
+                  {active.pendingAiDraft.text}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={async () => {
+                      const res = await fetch(`/api/inbox/conversations/${active.id}/ai-approve`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ text: draft.trim() || active.pendingAiDraft?.text }),
+                      }).catch(() => null);
+                      if (res?.ok) {
+                        setDraft("");
+                        void loadLive();
+                      }
+                    }}
+                    className="flex h-8 items-center gap-1.5 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white hover:bg-brand-700"
+                  >
+                    <Check className="size-3.5" /> Setujui &amp; Kirim
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await fetch(`/api/inbox/conversations/${active.id}/ai-reject`, { method: "POST" }).catch(() => null);
+                      void loadLive();
+                    }}
+                    className="h-8 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                  >
+                    Tolak draf
+                  </button>
+                  <span className="flex items-center text-[11px] text-brand-600">
+                    Isi kotak balasan untuk mengedit draf sebelum menyetujui.
+                  </span>
+                </div>
+              </div>
+            )}
 
             <div className="border-t border-slate-200 bg-white px-5 py-3">
               <div className="mb-2 flex flex-wrap gap-1.5">
@@ -648,7 +897,7 @@ export default function CakraInboxPage() {
                   {[1, 2, 3, 4, 5].map((v) => (
                     <button
                       key={v}
-                      onClick={() => mutate(active.id, (c) => ({ ...c, csat: v as 1 | 2 | 3 | 4 | 5 }))}
+                      onClick={() => void patchConversation(active.id, { csat: v as 1 | 2 | 3 | 4 | 5 })}
                       className={`flex size-8 items-center justify-center rounded-lg border text-sm transition ${
                         active.csat === v
                           ? "border-brand-600 bg-brand-600 text-white"
@@ -681,7 +930,21 @@ export default function CakraInboxPage() {
                   <div className="flex items-start justify-between gap-2">
                     <p className="text-sm font-semibold">{r.name}</p>
                     <button
-                      onClick={() => setRules((prev) => prev.map((x) => (x.id === r.id ? { ...x, enabled: !x.enabled } : x)))}
+                      onClick={async () => {
+                        const next = !r.enabled;
+                        setRules((prev) => prev.map((x) => (x.id === r.id ? { ...x, enabled: next } : x)));
+                        if (!liveRef.current) return;
+                        try {
+                          const res = await fetch("/api/inbox/settings/automations", {
+                            method: "PATCH",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ id: r.id, enabled: next }),
+                          });
+                          if (!res.ok) void loadLive();
+                        } catch {
+                          void loadLive();
+                        }
+                      }}
                       className={`relative h-5 w-9 shrink-0 rounded-full transition ${r.enabled ? "bg-brand-600" : "bg-slate-300"}`}
                       aria-label={`Aturan ${r.name}`}
                     >
