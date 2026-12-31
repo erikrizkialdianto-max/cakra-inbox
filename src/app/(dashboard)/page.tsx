@@ -88,6 +88,15 @@ export default function CakraInboxPage() {
     const t = setInterval(() => void loadLive(), 5000);
     return () => clearInterval(t);
   }, [loadLive]);
+
+  // SSE: reload seketika saat ada mutasi dari server (polling di atas tetap
+  // sebagai cadangan bila stream terputus).
+  useEffect(() => {
+    const sumber = new EventSource("/api/inbox/stream");
+    sumber.addEventListener("conversations", () => void loadLive());
+    sumber.addEventListener("settings", () => void loadLive());
+    return () => sumber.close();
+  }, [loadLive]);
   const [activeId, setActiveId] = useState("");
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
   const [query, setQuery] = useState("");
