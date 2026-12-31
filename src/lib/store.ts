@@ -1,14 +1,46 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { Conversation } from "./types";
 import { classifyIncoming } from "./classify";
 
 /**
- * Store percakapan in-memory (MVP gateway). Satu proses Node menampungnya;
- * restart proses mengosongkan data demo — persistensi database menyusul
- * sebagai langkah berikutnya. Idempoten per externalId (webhook retry aman).
+ * Store percakapan berbasis berkas JSON (MVP gateway). Webhook, daftar,
+ * dan kirim balasan berjalan sebagai modul terpisah di bundle Next.js —
+ * state memori per-route tidak terbagi, jadi berkas adalah sumber
+ * kebenaran tunggalnya. Path dikunci dari env CAKRA_INBOX_DATA_DIR bila
+ * ada, selain itu <akar proyek>/data (cwd proses tidak bisa dipercaya).
  */
-const byPhone = new Map<string, Conversation>();
-const seenExternalIds = new Set<string>();
-let seq = 0;
+const DATA_DIR =
+  process.env.CAKRA_INBOX_DATA_DIR || "C:/Users/EliteBook/cakra-inbox/data";
+const DATA_FILE = path.join(DATA_DIR, "conversations.json");
+
+interface StoreShape {
+  seq: number;
+  seen: string[];
+  conversations: Conversation[];
+}
+
+const emptyStore = (): StoreShape => ({ seq: 0, seen: [], conversations: [] });
+
+function load(): StoreShape {
+  // Selalu baca segar dari disk — cache modul bisa basi antar-route.
+  try {
+    return JSON.parse(fs.readFileSync(DATA_FILE, "utf8")) as StoreShape;
+  } catch {
+    return emptyStore();
+  }
+}
+
+function save(store: StoreShape): void {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = DATA_FILE + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(store), "utf8");
+    fs.renameSync(tmp, DATA_FILE);
+  } catch (e) {
+    console.warn("[cakra-inbox] gagal menyimpan store:", e instanceof Error ? e.message : e);
+  }
+}
 
 export interface IncomingEvent {
   externalId: string;
@@ -23,11 +55,12 @@ const fmtTime = (iso: string): string =>
   new Date(iso).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
 
 export function ingestEvent(evt: IncomingEvent): Conversation | null {
-  if (seenExternalIds.has(evt.externalId)) return null;
-  seenExternalIds.add(evt.externalId);
+  const store = load();
+  if (store.seen.includes(evt.externalId)) return null;
+  store.seen.push(evt.externalId);
 
-  const existing = byPhone.get(evt.phone);
   const time = fmtTime(evt.timestamp);
+  const existing = store.conversations.find((c) => c.phone === evt.phone);
   if (existing) {
     existing.messages.push({
       id: evt.externalId,
@@ -37,12 +70,13 @@ export function ingestEvent(evt: IncomingEvent): Conversation | null {
     });
     existing.lastAt = time;
     if (!evt.fromMe) existing.unread += 1;
+    save(store);
     return existing;
   }
 
   const classified = classifyIncoming(evt.text);
   const conv: Conversation = {
-    id: `c${++seq}`,
+    id: `c${++store.seq}`,
     customer: evt.senderName?.trim() || evt.phone,
     phone: evt.phone,
     city: classified.city,
@@ -58,20 +92,23 @@ export function ingestEvent(evt: IncomingEvent): Conversation | null {
       { id: evt.externalId, role: evt.fromMe ? "agent" : "customer", text: evt.text, time },
     ],
   };
-  byPhone.set(evt.phone, conv);
+  store.conversations.push(conv);
+  save(store);
+  console.log(`[cakra-inbox] prospek baru ${conv.phone} (${conv.source}/${conv.category})`);
   return conv;
 }
 
 export function listConversations(): Conversation[] {
-  return [...byPhone.values()].sort((a, b) => b.id.localeCompare(a.id));
+  return [...load().conversations].reverse();
 }
 
 export function getConversation(id: string): Conversation | null {
-  return [...byPhone.values()].find((c) => c.id === id) ?? null;
+  return load().conversations.find((c) => c.id === id) ?? null;
 }
 
 export function appendAgentMessage(id: string, text: string): Conversation | null {
-  const conv = getConversation(id);
+  const store = load();
+  const conv = store.conversations.find((c) => c.id === id);
   if (!conv) return null;
   conv.messages.push({
     id: `local-${Date.now()}`,
@@ -82,5 +119,6 @@ export function appendAgentMessage(id: string, text: string): Conversation | nul
   conv.status = "human";
   conv.unread = 0;
   conv.lastAt = conv.messages[conv.messages.length - 1].time;
+  save(store);
   return conv;
 }
