@@ -39,9 +39,12 @@ export default function LoginPage() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
       <form onSubmit={submit} className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-8 shadow-xl">
-        <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 font-black text-white shadow">
-          C
-        </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/logo-cakra-gkn.png"
+          alt="PT Cakra Guna Karya Nusa"
+          className="mx-auto mb-4 size-20 rounded-2xl object-cover shadow"
+        />
         <h1 className="text-center text-lg font-bold">CakraInbox</h1>
         <p className="mt-1 text-center text-sm text-slate-500">
           Login Super Admin untuk mengelola inbox prospek PT Cakra Guna Karya Nusa.
