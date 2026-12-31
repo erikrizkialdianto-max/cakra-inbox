@@ -10,13 +10,16 @@ import {
   Clock3,
   Inbox,
   LayoutGrid,
+  LogOut,
   MessageCircle,
   Phone,
+  QrCode,
   Search,
   Send,
   Settings,
   Sparkles,
   Star,
+  TrendingUp,
   Users,
 } from "lucide-react";
 import { AUTOMATION_RULES, CANNED_RESPONSES, INITIAL_CONVERSATIONS, SALES_AREAS } from "@/lib/data";
@@ -86,6 +89,32 @@ export default function CakraInboxPage() {
   const [draft, setDraft] = useState("");
   const [rules, setRules] = useState<AutomationRule[]>(AUTOMATION_RULES);
   const [rightTab, setRightTab] = useState<"customer" | "automations" | "areas">("customer");
+  const [mainView, setMainView] = useState<"inbox" | "analytics" | "settings">("inbox");
+  const [wa, setWa] = useState<{ state: string; qrDataUrl: string | null; phone: string | null }>({
+    state: "offline",
+    qrDataUrl: null,
+    phone: null,
+  });
+
+  const loadWa = useCallback(async () => {
+    try {
+      const res = await fetch("/api/whatsapp/status", { cache: "no-store" });
+      if (res.ok) setWa((await res.json()) as typeof wa);
+    } catch {
+      /* abaikan */
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadWa();
+    const t = setInterval(() => void loadWa(), 3000);
+    return () => clearInterval(t);
+  }, [loadWa]);
+
+  const logoutWa = async () => {
+    await fetch("/api/whatsapp/logout", { method: "POST" }).catch(() => null);
+    void loadWa();
+  };
 
   const active = conversations.find((c) => c.id === activeId) ?? conversations[0];
 
@@ -170,16 +199,17 @@ export default function CakraInboxPage() {
           C
         </div>
         {[
-          { icon: Inbox, label: "Inbox", active: true },
-          { icon: MessageCircle, label: "Chat" },
-          { icon: Users, label: "Kontak" },
-          { icon: BarChart3, label: "Analitik" },
-          { icon: Bot, label: "AI Captain" },
-          { icon: Settings, label: "Setting" },
-        ].map(({ icon: Icon, label, active: isActive }) => (
+          { icon: Inbox, label: "Inbox", view: "inbox" as const, active: mainView === "inbox" },
+          { icon: MessageCircle, label: "Chat", view: "inbox" as const, active: false },
+          { icon: Users, label: "Kontak", view: "inbox" as const, active: false },
+          { icon: BarChart3, label: "Analitik", view: "analytics" as const, active: mainView === "analytics" },
+          { icon: Bot, label: "AI Captain", view: "inbox" as const, active: false },
+          { icon: Settings, label: "Setting", view: "settings" as const, active: mainView === "settings" },
+        ].map(({ icon: Icon, label, view, active: isActive }) => (
           <button
             key={label}
             title={label}
+            onClick={() => setMainView(view)}
             className={`relative flex size-11 items-center justify-center rounded-xl transition ${
               isActive ? "bg-brand-600 text-white shadow" : "text-slate-500 hover:bg-slate-100"
             }`}
@@ -189,6 +219,9 @@ export default function CakraInboxPage() {
               <span className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-rose-500 font-mono text-[9px] font-bold text-white">
                 {stats.unread}
               </span>
+            )}
+            {label === "Chat" && wa.state === "connected" && (
+              <span className="absolute right-1 top-1 size-2 rounded-full bg-emerald-500" />
             )}
           </button>
         ))}
@@ -201,6 +234,97 @@ export default function CakraInboxPage() {
         </div>
       </aside>
 
+      {/* ── Tampilan lain (Analitik / Setting) ───────────────────────────── */}
+      {mainView !== "inbox" && (
+        <section className="min-w-0 flex-1 overflow-y-auto bg-white px-6 py-6">
+          {mainView === "analytics" ? (
+            <div className="mx-auto max-w-3xl">
+              <h2 className="flex items-center gap-2 text-lg font-bold">
+                <TrendingUp className="size-5 text-brand-600" /> Analitik Sumber Prospek
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Funnel per sumber (Meta IG/FB, TikTok, Website) dari percakapan yang tercatat di inbox ini.
+              </p>
+              <div className="mt-5 overflow-hidden rounded-xl border border-slate-200">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b bg-muted/50 text-left text-xs uppercase tracking-wide text-slate-500">
+                      <th className="px-4 py-3 font-semibold">Sumber</th>
+                      <th className="px-4 py-3 font-semibold">Percakapan</th>
+                      <th className="px-4 py-3 font-semibold">Siap Mitra</th>
+                      <th className="px-4 py-3 font-semibold">Follow-up</th>
+                      <th className="px-4 py-3 font-semibold">Selesai</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(["IG", "FB", "TT", "WEB", "MANUAL"] as SourceChannel[]).map((s) => {
+                      const rows = conversations.filter((c) => c.source === s);
+                      return (
+                        <tr key={s} className="border-b last:border-0 hover:bg-slate-50">
+                          <td className="px-4 py-2.5 font-semibold">{SOURCE_META[s].label}</td>
+                          <td className="px-4 py-2.5 font-mono tabular-nums">{rows.length}</td>
+                          <td className="px-4 py-2.5 font-mono tabular-nums">{rows.filter((c) => c.intent === "siap_mitra").length}</td>
+                          <td className="px-4 py-2.5 font-mono tabular-nums">{rows.filter((c) => c.status === "followup").length}</td>
+                          <td className="px-4 py-2.5 font-mono tabular-nums">{rows.filter((c) => c.status === "closed").length}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="mx-auto max-w-3xl space-y-4">
+              <h2 className="flex items-center gap-2 text-lg font-bold">
+                <Settings className="size-5 text-brand-600" /> Setting &amp; Koneksi
+              </h2>
+              <div className="rounded-xl border border-slate-200 p-5">
+                <p className="flex items-center gap-2 font-semibold">
+                  <QrCode className="size-4 text-brand-600" /> WhatsApp CakraInbox (soket sendiri)
+                </p>
+                <p className="mt-1 text-sm text-slate-500">
+                  Status: <b className="text-brand-700">{wa.state}</b>
+                  {wa.phone ? ` · ${wa.phone}` : ""}
+                </p>
+                {wa.state === "connected" ? (
+                  <div className="mt-3">
+                    <p className="flex items-center gap-2 text-sm text-emerald-600">
+                      <Check className="size-4" /> Terhubung — pesan prospek masuk langsung ke inbox ini.
+                    </p>
+                    <button
+                      onClick={logoutWa}
+                      className="mt-3 flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-100"
+                    >
+                      <LogOut className="size-3.5" /> Putuskan WhatsApp
+                    </button>
+                  </div>
+                ) : wa.qrDataUrl ? (
+                  <div className="mt-3">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={wa.qrDataUrl} alt="QR pairing WhatsApp CakraInbox" className="size-[260px] rounded-xl border bg-white p-2.5" />
+                    <p className="mt-2 max-w-md text-xs leading-relaxed text-slate-500">
+                      Buka WhatsApp di nomor CS CakraInbox → Setelan → Perangkat Tertaut → Tautkan Perangkat →
+                      pindai QR ini. QR berganti otomatis bila kedaluwarsa.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="mt-2 text-sm text-slate-500">Menyiapkan koneksi WhatsApp… QR pairing akan muncul di sini.</p>
+                )}
+              </div>
+              <div className="rounded-xl border border-slate-200 p-5 text-sm text-slate-500">
+                <p className="font-semibold text-slate-800">Gateway</p>
+                <p className="mt-1">
+                  Soket utama: <b>Baileys CakraInbox sendiri</b>. Jembatan WaPulse (webhook + kirim) tetap aktif sebagai
+                  jalur cadangan bila soket ini belum terhubung.
+                </p>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {mainView === "inbox" && (
+        <>
       {/* ── Kolom daftar percakapan ──────────────────────────────────────── */}
       <section className="flex w-[340px] shrink-0 flex-col border-r border-slate-200 bg-white">
         <header className="border-b border-slate-100 px-4 pb-3 pt-4">
@@ -559,6 +683,8 @@ export default function CakraInboxPage() {
           )}
         </div>
       </aside>
+        </>
+      )}
     </div>
   );
 }
