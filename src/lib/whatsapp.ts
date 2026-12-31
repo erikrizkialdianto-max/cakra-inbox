@@ -1,8 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import QRCode from "qrcode";
-import { ingestEvent } from "./store";
-import { draftAiReplyForMessage } from "./ai-agent";
+import {
+  appendAgentMessage,
+  clearPendingAiDraft,
+  getConversation,
+  ingestEvent,
+  setMessageDeliveryStatus,
+} from "./store";
+import { draftAiReplyForMessage, perluHandover } from "./ai-agent";
 import { namaAman, simpanMedia, urlMedia, MAKS_UKURAN_MEDIA } from "./media";
 
 /**
@@ -236,12 +242,31 @@ export async function ensureWaStarted(): Promise<void> {
           timestamp: new Date((msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000).toISOString(),
           fromMe: Boolean(msg.key.fromMe),
         });
-        // Agen AI: hanya menyusun DRAF untuk persetujuan manusia — tidak
-        // pernah mengirim langsung. Berjalan di latar bila AI aktif.
+        // Agen AI: mode draf (default) hanya menyusun draf menunggu persetujuan.
+        // Mode otomatis mengirim langsung HANYA bila bukan kasus handover;
+        // handover selalu berhenti di draf untuk petugas.
         if (conv && !msg.key.fromMe && teksPesan && process.env.AI_AGENT_ENABLED === "1") {
-          void draftAiReplyForMessage(conv.id, teksPesan).catch((e: unknown) =>
-            console.warn("[ai-agent] gagal:", e instanceof Error ? e.message : e),
-          );
+          void (async () => {
+            const outcome = await draftAiReplyForMessage(conv.id, teksPesan);
+            if (!outcome.drafted || !outcome.answer) return;
+            const terkini = await getConversation(conv.id);
+            if (!terkini || terkini.aiMode !== "otomatis") return;
+            if (perluHandover(teksPesan, terkini.intent)) {
+              console.log(`[ai-agent] handover, otomatis berhenti (${conv.id})`);
+              return;
+            }
+            const sending = await appendAgentMessage(conv.id, outcome.answer, "ai", "mengirim");
+            const messageId = sending?.messages[sending.messages.length - 1]?.id;
+            let terkirim = false;
+            try {
+              await sendWhatsAppText(terkini.phone, outcome.answer);
+              terkirim = true;
+            } catch {
+              terkirim = false;
+            }
+            if (messageId) await setMessageDeliveryStatus(messageId, terkirim ? "terkirim" : "gagal");
+            if (terkirim) await clearPendingAiDraft(conv.id);
+          })().catch((e: unknown) => console.warn("[ai-agent] gagal:", e instanceof Error ? e.message : e));
         }
       }
     });

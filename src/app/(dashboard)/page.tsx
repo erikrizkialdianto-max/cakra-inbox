@@ -1145,6 +1145,23 @@ export default function CakraInboxPage() {
               </div>
 
               <div>
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Mode AI percakapan ini</p>
+                <select
+                  value={active.aiMode ?? "draf"}
+                  onChange={(e) => void patchConversation(active.id, { aiMode: e.target.value as "mati" | "draf" | "otomatis" })}
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm outline-none focus:border-brand-400"
+                  aria-label="Mode AI percakapan"
+                >
+                  <option value="mati">Mati — AI tidak membuat draf</option>
+                  <option value="draf">Draf — menunggu persetujuan agen</option>
+                  <option value="otomatis">Otomatis — terkirim bila yakin &amp; bukan handover</option>
+                </select>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Komplain, pembayaran, siap daftar, dan minta petugas selalu diserahkan ke manusia.
+                </p>
+              </div>
+
+              <div>
                 <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                   Catatan internal ({active.notes?.length ?? 0})
                 </p>
