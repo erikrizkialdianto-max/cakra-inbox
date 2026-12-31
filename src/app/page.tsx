@@ -105,10 +105,20 @@ export default function CakraInboxPage() {
     }
   }, []);
 
+  const startWa = async () => {
+    try {
+      const res = await fetch("/api/whatsapp/status", { method: "POST", cache: "no-store" });
+      if (res.ok) setWa((await res.json()) as typeof wa);
+    } catch {
+      /* abaikan */
+    }
+  };
+
   useEffect(() => {
-    void loadWa();
+    void startWa();
     const t = setInterval(() => void loadWa(), 3000);
     return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadWa]);
 
   const logoutWa = async () => {
@@ -308,7 +318,15 @@ export default function CakraInboxPage() {
                     </p>
                   </div>
                 ) : (
-                  <p className="mt-2 text-sm text-slate-500">Menyiapkan koneksi WhatsApp… QR pairing akan muncul di sini.</p>
+                  <div className="mt-3">
+                    <p className="text-sm text-slate-500">Menyiapkan koneksi WhatsApp… QR pairing akan muncul di sini.</p>
+                    <button
+                      onClick={startWa}
+                      className="mt-2 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+                    >
+                      Mulai pairing WhatsApp
+                    </button>
+                  </div>
                 )}
               </div>
               <div className="rounded-xl border border-slate-200 p-5 text-sm text-slate-500">

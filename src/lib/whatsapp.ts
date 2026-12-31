@@ -49,6 +49,11 @@ export function getWaStatus() {
   return { state: s.status, qrDataUrl: s.status === "connected" ? null : s.qrDataUrl, phone: s.phone };
 }
 
+/** Instrumen dev: dipanggil dari layout agar soket hidup sejak halaman dimuat. */
+export function initWhatsAppFromLayout(): void {
+  void ensureWaStarted();
+}
+
 async function clearAuthDir(dir: string): Promise<void> {
   try {
     for (const name of await fs.promises.readdir(dir)) {
