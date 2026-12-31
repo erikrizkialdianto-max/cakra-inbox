@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { isApiUser, requireApiUser } from "@/lib/auth/guard";
+import fs from "node:fs";
 import { sendViaWaPulse } from "@/lib/bridge";
-import { sendWhatsAppText } from "@/lib/whatsapp";
+import { sendWhatsAppMedia, sendWhatsAppText } from "@/lib/whatsapp";
 import { getConversation, setMessageDeliveryStatus } from "@/lib/store";
+import { extDariNama, mimeDariExt, pathMedia } from "@/lib/media";
 
 export const dynamic = "force-dynamic";
 
@@ -31,11 +33,30 @@ export async function POST(
 
   await setMessageDeliveryStatus(messageId, "mengirim");
   let delivered = false;
-  try {
-    await sendWhatsAppText(conv.phone, message.text);
-    delivered = true;
-  } catch {
-    delivered = await sendViaWaPulse(conv.phone, message.text);
+  if (message.mediaUrl && message.mediaType) {
+    // Kirim ulang berkas dari simpanan lokal.
+    const segmen = message.mediaUrl.split("/").map(decodeURIComponent);
+    const berkas = segmen[segmen.length - 1];
+    const target = berkas ? pathMedia(conv.phone, berkas) : null;
+    if (target && fs.existsSync(target)) {
+      try {
+        await sendWhatsAppMedia(conv.phone, fs.readFileSync(target), message.mediaType, {
+          fileName: message.mediaName || berkas,
+          mimetype: mimeDariExt(extDariNama(berkas || "")),
+          caption: message.text.startsWith("[") ? undefined : message.text,
+        });
+        delivered = true;
+      } catch {
+        delivered = false;
+      }
+    }
+  } else {
+    try {
+      await sendWhatsAppText(conv.phone, message.text);
+      delivered = true;
+    } catch {
+      delivered = await sendViaWaPulse(conv.phone, message.text);
+    }
   }
   await setMessageDeliveryStatus(messageId, delivered ? "terkirim" : "gagal");
   const updated = await getConversation(id);

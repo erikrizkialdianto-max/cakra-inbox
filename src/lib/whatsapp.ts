@@ -3,6 +3,7 @@ import path from "node:path";
 import QRCode from "qrcode";
 import { ingestEvent } from "./store";
 import { draftAiReplyForMessage } from "./ai-agent";
+import { namaAman, simpanMedia, urlMedia, MAKS_UKURAN_MEDIA } from "./media";
 
 /**
  * Soket WhatsApp milik CakraInbox sendiri (Baileys): QR pairing tampil di
@@ -160,7 +161,20 @@ export async function ensureWaStarted(): Promise<void> {
           msg.message?.conversation ||
           msg.message?.extendedTextMessage?.text ||
           "";
-        if (!content.trim()) continue;
+        // Media masuk: gambar/dokumen/audio (caption menjadi teks pesan).
+        const mediaMsg =
+          msg.message?.imageMessage || msg.message?.documentMessage || msg.message?.audioMessage;
+        const mediaType: "image" | "document" | "audio" | undefined = msg.message?.imageMessage
+          ? "image"
+          : msg.message?.documentMessage
+            ? "document"
+            : msg.message?.audioMessage
+              ? "audio"
+              : undefined;
+        const caption: string =
+          msg.message?.imageMessage?.caption || msg.message?.documentMessage?.caption || "";
+        const teksPesan = content.trim() || caption.trim();
+        if (!teksPesan && !mediaMsg) continue;
         // Nomor HP tujuan: PN langsung; LID dipetakan lewat signalRepository
         // (participantPn / participantAlt), fallback ke digit LID itu sendiri.
         let phone = jid.split("@")[0].split(":")[0];
@@ -180,9 +194,37 @@ export async function ensureWaStarted(): Promise<void> {
             }
           }
         }
+        let mediaMeta:
+          | { mediaType: "image" | "document" | "audio"; mediaUrl: string; mediaName?: string }
+          | undefined;
+        if (mediaMsg && mediaType) {
+          try {
+            const declared: number | undefined =
+              mediaMsg.fileLength?.low ?? (typeof mediaMsg.fileLength === "number" ? mediaMsg.fileLength : undefined);
+            if (!declared || declared <= MAKS_UKURAN_MEDIA) {
+              const buffer = (await sock.downloadMediaMessage(msg, "buffer")) as Buffer;
+              if (buffer && buffer.length <= MAKS_UKURAN_MEDIA) {
+                const namaAsli: string =
+                  mediaMsg.fileName || `${String(msg.key.id)}${mediaType === "audio" ? ".ogg" : mediaType === "image" ? ".jpg" : ".pdf"}`;
+                const namaBerkas = `${String(msg.key.id)}-${namaAman(namaAsli)}`;
+                simpanMedia(phone, namaBerkas, buffer);
+                mediaMeta = {
+                  mediaType,
+                  mediaUrl: urlMedia(phone, namaBerkas),
+                  mediaName: mediaMsg.fileName || namaBerkas,
+                };
+              }
+            }
+          } catch (e) {
+            console.warn("[cakra-inbox] unduh media gagal:", e instanceof Error ? e.message : e);
+          }
+        }
+        const labelMedia =
+          mediaType === "image" ? "[Gambar]" : mediaType === "document" ? "[Dokumen]" : mediaType === "audio" ? "[Voice note]" : "";
         const conv = await ingestEvent({
           externalId: String(msg.key.id),
           phone,
+          media: mediaMeta,
           // pushName pada pesan LID bisa kosong — nama kontak asli diambil
           // dari profil pengirim yang Baileys sediakan di key/message.
           senderName:
@@ -190,14 +232,14 @@ export async function ensureWaStarted(): Promise<void> {
             msg.key?.participantPn ||
             participantProfileName(msg) ||
             "",
-          text: content,
+          text: teksPesan || labelMedia,
           timestamp: new Date((msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000).toISOString(),
           fromMe: Boolean(msg.key.fromMe),
         });
         // Agen AI: hanya menyusun DRAF untuk persetujuan manusia — tidak
         // pernah mengirim langsung. Berjalan di latar bila AI aktif.
-        if (conv && !msg.key.fromMe && process.env.AI_AGENT_ENABLED === "1") {
-          void draftAiReplyForMessage(conv.id, content).catch((e: unknown) =>
+        if (conv && !msg.key.fromMe && teksPesan && process.env.AI_AGENT_ENABLED === "1") {
+          void draftAiReplyForMessage(conv.id, teksPesan).catch((e: unknown) =>
             console.warn("[ai-agent] gagal:", e instanceof Error ? e.message : e),
           );
         }
@@ -217,6 +259,35 @@ export async function sendWhatsAppText(phone: string, text: string): Promise<voi
   if (!s.sock || s.status !== "connected") throw new Error("WhatsApp CakraInbox belum terhubung. Pindai QR di halaman Inbox.");
   const jid = phone.endsWith("@s.whatsapp.net") ? phone : `${phone.replace(/[^0-9]/g, "")}@s.whatsapp.net`;
   await (s.sock as any).sendMessage(jid, { text });
+}
+
+/** Kirim media (gambar/dokumen/audio) ke nomor prospek lewat soket sendiri. */
+export async function sendWhatsAppMedia(
+  phone: string,
+  buffer: Buffer,
+  kind: "image" | "document" | "audio",
+  opts: { fileName?: string; mimetype?: string; caption?: string },
+): Promise<void> {
+  const s = state();
+  if (!s.sock || s.status !== "connected") throw new Error("WhatsApp CakraInbox belum terhubung. Pindai QR di halaman Inbox.");
+  const jid = phone.endsWith("@s.whatsapp.net") ? phone : `${phone.replace(/[^0-9]/g, "")}@s.whatsapp.net`;
+  const caption = opts.caption?.trim() || undefined;
+  if (kind === "image") {
+    await (s.sock as any).sendMessage(jid, { image: buffer, caption });
+  } else if (kind === "audio") {
+    await (s.sock as any).sendMessage(jid, {
+      audio: buffer,
+      ptt: true,
+      mimetype: opts.mimetype || "audio/ogg; codecs=opus",
+    });
+  } else {
+    await (s.sock as any).sendMessage(jid, {
+      document: buffer,
+      fileName: opts.fileName || "berkas",
+      mimetype: opts.mimetype || "application/octet-stream",
+      caption,
+    });
+  }
 }
 
 /** Putuskan tautan perangkat: stop soket dan buang kredensial. */
