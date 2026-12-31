@@ -100,6 +100,17 @@ export default function CakraInboxPage() {
   const [me, setMe] = useState<{ id: string; name: string; role: string } | null>(null);
   const [teamUsers, setTeamUsers] = useState<Array<{ id: string; name: string; email: string; role: string }>>([]);
   const [mineOnly, setMineOnly] = useState(false);
+  const [canned, setCanned] = useState<Array<{ id: string; trigger: string; text: string }>>(
+    CANNED_RESPONSES.map((c) => ({ id: c.trigger, ...c })),
+  );
+  const [salesAreas, setSalesAreas] = useState<Array<{ id: string; area: string; supervisor: string; coverage: string }>>(
+    SALES_AREAS.map((s) => ({ id: s.area, ...s })),
+  );
+  const [tplTrigger, setTplTrigger] = useState("");
+  const [tplText, setTplText] = useState("");
+  const [areaNama, setAreaNama] = useState("");
+  const [areaSupervisor, setAreaSupervisor] = useState("");
+  const [areaKota, setAreaKota] = useState("");
   const [noteDraft, setNoteDraft] = useState("");
 
   useEffect(() => {
@@ -109,9 +120,11 @@ export default function CakraInboxPage() {
   useEffect(() => {
     void (async () => {
       try {
-        const [meRes, usersRes] = await Promise.all([
+        const [meRes, usersRes, tplRes, areaRes] = await Promise.all([
           fetch("/api/auth/me", { cache: "no-store" }),
           fetch("/api/users", { cache: "no-store" }),
+          fetch("/api/inbox/settings/templates", { cache: "no-store" }),
+          fetch("/api/inbox/settings/areas", { cache: "no-store" }),
         ]);
         if (meRes.ok) {
           const j = (await meRes.json()) as { user?: { id: string; name: string; role: string } };
@@ -120,6 +133,14 @@ export default function CakraInboxPage() {
         if (usersRes.ok) {
           const j = (await usersRes.json()) as { users?: typeof teamUsers };
           if (Array.isArray(j.users)) setTeamUsers(j.users);
+        }
+        if (tplRes.ok) {
+          const j = (await tplRes.json()) as { templates?: typeof canned };
+          if (Array.isArray(j.templates) && j.templates.length > 0) setCanned(j.templates);
+        }
+        if (areaRes.ok) {
+          const j = (await areaRes.json()) as { areas?: typeof salesAreas };
+          if (Array.isArray(j.areas) && j.areas.length > 0) setSalesAreas(j.areas);
         }
       } catch {
         /* abaikan — penugasan/filter tetap berfungsi tanpa data user */
@@ -291,7 +312,7 @@ export default function CakraInboxPage() {
 
   const assignArea = (area: string) => {
     if (!active) return;
-    const found = SALES_AREAS.find((s) => s.area === area);
+    const found = salesAreas.find((s) => s.area === area);
     if (!found) return;
     void patchConversation(active.id, {
       assignee: found.supervisor,
@@ -543,6 +564,110 @@ export default function CakraInboxPage() {
               <h2 className="flex items-center gap-2 text-lg font-bold">
                 <Settings className="size-5 text-brand-600" /> Setting &amp; Koneksi
               </h2>
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="font-semibold">Template balasan ({canned.length})</p>
+                <div className="mt-3 space-y-2">
+                  {canned.map((c) => (
+                    <div key={c.id} className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2">
+                      <div className="min-w-0">
+                        <p className="font-mono text-xs font-semibold text-brand-700">{c.trigger}</p>
+                        <p className="truncate text-sm text-slate-600">{c.text}</p>
+                      </div>
+                      <button
+                        onClick={async () => {
+                          const res = await fetch(`/api/inbox/settings/templates/${c.id}`, { method: "DELETE" }).catch(() => null);
+                          if (res?.ok) {
+                            const j = (await res.json()) as { templates?: typeof canned };
+                            if (j.templates) setCanned(j.templates);
+                          }
+                        }}
+                        className="shrink-0 rounded-lg border border-rose-200 px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <input value={tplTrigger} onChange={(e) => setTplTrigger(e.target.value)} placeholder="/trigger" className="h-9 w-36 rounded-lg border border-slate-200 px-2 text-sm outline-none focus:border-brand-400" />
+                  <input value={tplText} onChange={(e) => setTplText(e.target.value)} placeholder="Isi balasan…" className="h-9 min-w-52 flex-1 rounded-lg border border-slate-200 px-2 text-sm outline-none focus:border-brand-400" />
+                  <button
+                    disabled={!tplTrigger.trim() || !tplText.trim()}
+                    onClick={async () => {
+                      const res = await fetch("/api/inbox/settings/templates", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ trigger: tplTrigger.trim(), text: tplText.trim() }),
+                      }).catch(() => null);
+                      if (res?.ok) {
+                        const j = (await res.json()) as { templates?: typeof canned };
+                        if (j.templates) setCanned(j.templates);
+                        setTplTrigger("");
+                        setTplText("");
+                      }
+                    }}
+                    className="h-9 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-40"
+                  >
+                    Tambah template
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-5">
+                <p className="font-semibold">Wilayah sales ({salesAreas.length})</p>
+                <div className="mt-3 space-y-2">
+                  {salesAreas.map((s) => (
+                    <div key={s.id} className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold">{s.area}</p>
+                        <p className="truncate text-xs text-slate-500">{s.supervisor} · {s.coverage}</p>
+                      </div>
+                      <button
+                        onClick={async () => {
+                          const res = await fetch(`/api/inbox/settings/areas/${s.id}`, { method: "DELETE" }).catch(() => null);
+                          if (res?.ok) {
+                            const j = (await res.json()) as { areas?: typeof salesAreas };
+                            if (j.areas) setSalesAreas(j.areas);
+                          }
+                        }}
+                        className="shrink-0 rounded-lg border border-rose-200 px-2 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <input value={areaNama} onChange={(e) => setAreaNama(e.target.value)} placeholder="Nama area" className="h-9 w-40 rounded-lg border border-slate-200 px-2 text-sm outline-none focus:border-brand-400" />
+                  <input value={areaSupervisor} onChange={(e) => setAreaSupervisor(e.target.value)} placeholder="Supervisor" className="h-9 w-44 rounded-lg border border-slate-200 px-2 text-sm outline-none focus:border-brand-400" />
+                  <input value={areaKota} onChange={(e) => setAreaKota(e.target.value)} placeholder="Kota (pisahkan koma)" className="h-9 min-w-44 flex-1 rounded-lg border border-slate-200 px-2 text-sm outline-none focus:border-brand-400" />
+                  <button
+                    disabled={!areaNama.trim() || !areaSupervisor.trim() || !areaKota.trim()}
+                    onClick={async () => {
+                      const res = await fetch("/api/inbox/settings/areas", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          area: areaNama.trim(),
+                          supervisor: areaSupervisor.trim(),
+                          cities: areaKota.split(",").map((c) => c.trim()).filter(Boolean),
+                        }),
+                      }).catch(() => null);
+                      if (res?.ok) {
+                        const j = (await res.json()) as { areas?: typeof salesAreas };
+                        if (j.areas) setSalesAreas(j.areas);
+                        setAreaNama("");
+                        setAreaSupervisor("");
+                        setAreaKota("");
+                      }
+                    }}
+                    className="h-9 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-40"
+                  >
+                    Tambah wilayah
+                  </button>
+                </div>
+              </div>
+
               <div className="rounded-xl border border-slate-200 p-5">
                 <p className="flex items-center gap-2 font-semibold">
                   <QrCode className="size-4 text-brand-600" /> WhatsApp CakraInbox (soket sendiri)
@@ -857,7 +982,7 @@ export default function CakraInboxPage() {
 
             <div className="border-t border-slate-200 bg-white px-5 py-3">
               <div className="mb-2 flex flex-wrap gap-1.5">
-                {CANNED_RESPONSES.map((c) => (
+                {canned.map((c) => (
                   <button
                     key={c.trigger}
                     onClick={() => setDraft(c.text)}
@@ -1136,7 +1261,7 @@ export default function CakraInboxPage() {
           {rightTab === "areas" && (
             <div className="space-y-2">
               <p className="text-xs text-slate-500">Routing otomatis sales area — klik area untuk menugaskan percakapan aktif.</p>
-              {SALES_AREAS.map((s) => (
+              {salesAreas.map((s) => (
                 <button
                   key={s.area}
                   onClick={() => assignArea(s.area)}
