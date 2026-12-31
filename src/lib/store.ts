@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { getDb } from "./db";
 import { classifyIncoming } from "./classify";
 import { AUTOMATION_RULES, CANNED_RESPONSES, SALES_AREAS } from "./data";
+import { publishInboxEvent } from "./event-bus";
 import type { AiMode, AutomationRule, Conversation, ConvStatus, DeliveryStatus, Message } from "./types";
 
 /**
@@ -145,6 +146,7 @@ export async function ingestEvent(evt: IncomingEvent): Promise<Conversation | nu
       return toConversation(row);
     }
     console.log(`[cakra-inbox] prospek baru ${row.phone} (${row.source}/${row.category})`);
+    publishInboxEvent("conversations");
     return toConversation(row);
   }
 
@@ -180,6 +182,7 @@ export async function ingestEvent(evt: IncomingEvent): Promise<Conversation | nu
     },
     ...includeMessages,
   });
+  publishInboxEvent("conversations");
   return toConversation(updated);
 }
 
@@ -204,6 +207,7 @@ export async function sapukanFollowup(): Promise<void> {
     if (!dariPelanggan?.at || dariPelanggan.at > batas) continue;
     await db.conversation.update({ where: { id: c.id }, data: { status: "followup" } });
     console.log(`[cakra-inbox] follow-up >24 jam: ${c.phone}`);
+    publishInboxEvent("conversations");
   }
 }
 
@@ -235,6 +239,7 @@ export async function setPendingAiDraft(
       data: { pendingAiDraft: draft, status: "ai-review" },
       ...includeMessages,
     });
+    publishInboxEvent("conversations");
     return toConversation(row);
   } catch {
     return null;
@@ -250,6 +255,7 @@ export async function clearPendingAiDraft(id: string): Promise<void> {
     where: { id },
     data: { pendingAiDraft: undefined, ...(row.status === "ai-review" ? { status: "human" } : {}) },
   });
+  publishInboxEvent("conversations");
 }
 
 /** Ubah status kirim satu pesan keluar (mengirim -> terkirim/gagal). */
@@ -304,6 +310,7 @@ export async function appendAgentMessage(
     data: { status: role === "ai" ? "ai" : "human", unread: 0, lastAt: time },
     ...includeMessages,
   });
+  publishInboxEvent("conversations");
   return toConversation(row);
 }
 
@@ -334,6 +341,7 @@ export async function updateConversation(id: string, patch: ConversationPatch): 
       },
       ...includeMessages,
     });
+    publishInboxEvent("conversations");
     return toConversation(row);
   } catch {
     return null;
@@ -352,6 +360,7 @@ export async function addConversationNote(
   await db.conversationNote.create({
     data: { conversationId, authorId: author.id, authorName: author.name, text },
   });
+  publishInboxEvent("conversations");
   return getConversation(conversationId);
 }
 
@@ -388,12 +397,14 @@ export async function createCannedResponse(trigger: string, text: string): Promi
   const db = getDb();
   const maks = await db.cannedResponse.aggregate({ _max: { sort: true } });
   await db.cannedResponse.create({ data: { trigger, text, sort: (maks._max.sort ?? -1) + 1 } });
+  publishInboxEvent("settings");
   return listCannedResponses();
 }
 
 export async function deleteCannedResponse(id: string): Promise<CannedResponseRow[]> {
   const db = getDb();
   await db.cannedResponse.delete({ where: { id } }).catch(() => undefined);
+  publishInboxEvent("settings");
   return listCannedResponses();
 }
 
@@ -438,12 +449,14 @@ export async function createSalesArea(data: {
       sort: (maks._max.sort ?? -1) + 1,
     },
   });
+  publishInboxEvent("settings");
   return listSalesAreas();
 }
 
 export async function deleteSalesArea(id: string): Promise<SalesAreaRow[]> {
   const db = getDb();
   await db.salesAreaSetting.delete({ where: { id } }).catch(() => undefined);
+  publishInboxEvent("settings");
   return listSalesAreas();
 }
 
@@ -467,6 +480,7 @@ export async function setAutomationRuleEnabled(id: string, enabled: boolean): Pr
     update: { enabled },
     create: { id, name: id, triggerLabel: "", action: "", enabled, sort: 999 },
   });
+  publishInboxEvent("settings");
   const rows = await db.automationRuleSetting.findMany({ orderBy: { sort: "asc" } });
   return rows.map(({ sort: _sort, updatedAt: _u, ...r }) => r);
 }
