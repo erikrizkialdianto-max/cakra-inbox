@@ -7,7 +7,10 @@ export interface Message {
   id: string;
   role: "customer" | "agent" | "ai" | "system";
   text: string;
+  /** Jam tampil (lama, dipertahankan untuk kompatibilitas). */
   time: string;
+  /** Timestamp ISO asli pesan — dasar follow-up & laporan per periode. */
+  at?: string;
 }
 
 export interface Conversation {

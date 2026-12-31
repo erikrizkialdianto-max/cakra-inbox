@@ -24,7 +24,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ ok: false, error: "text wajib diisi" }, { status: 400 });
   }
 
-  const updated = appendAgentMessage(id, parsed.data.text);
+  // Kirim DULU, baru catat: pesan gagal tidak pernah tampil seolah terkirim.
   let delivered = false;
   try {
     await sendWhatsAppText(conv.phone, parsed.data.text);
@@ -32,5 +32,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   } catch {
     delivered = await sendViaWaPulse(conv.phone, parsed.data.text);
   }
+  if (!delivered) {
+    return NextResponse.json(
+      { ok: false, delivered: false, error: "Gagal mengirim ke WhatsApp — pesan tidak dicatat" },
+      { status: 502 },
+    );
+  }
+  const updated = appendAgentMessage(id, parsed.data.text);
   return NextResponse.json({ ok: true, delivered, conversation: updated });
 }

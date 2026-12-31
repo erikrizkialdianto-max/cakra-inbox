@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { isApiUser, requireApiUser } from "@/lib/auth/guard";
-import { listConversations } from "@/lib/store";
+import { listAutomationRules, listConversations } from "@/lib/store";
 
 // Selalu dinamis: data percakapan berubah dari soket/webhook async.
 export const dynamic = "force-dynamic";
@@ -10,5 +10,5 @@ export async function GET() {
   const user = await requireApiUser();
   if (!isApiUser(user)) return user;
   const conversations = listConversations();
-  return NextResponse.json({ conversations, total: conversations.length });
+  return NextResponse.json({ conversations, total: conversations.length, automationRules: listAutomationRules() });
 }

@@ -20,8 +20,13 @@ let cachedToken: { value: string; expiresAt: number } | null = null;
 
 async function onpremToken(): Promise<string> {
   if (cachedToken && Date.now() < cachedToken.expiresAt - 60_000) return cachedToken.value;
-  const email = process.env.ONPREM_AGENT_EMAIL || "admin@onprem.local";
-  const password = process.env.ONPREM_AGENT_PASSWORD || "AdminRahasia2026!";
+  // Tanpa default: kredensial agen OnPrem wajib dari env (fail-closed).
+  // Password lama yang pernah ter-commit dianggap bocor dan harus dirotasi di OnPrem.
+  const email = process.env.ONPREM_AGENT_EMAIL;
+  const password = process.env.ONPREM_AGENT_PASSWORD;
+  if (!email || !password) {
+    throw new Error("ONPREM_AGENT_EMAIL/ONPREM_AGENT_PASSWORD belum diatur di env");
+  }
   const res = await fetch(ONPREM_BASE() + "/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
