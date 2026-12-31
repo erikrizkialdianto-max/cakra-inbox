@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { getDb } from "./db";
 import { classifyIncoming } from "./classify";
-import { AUTOMATION_RULES } from "./data";
+import { AUTOMATION_RULES, CANNED_RESPONSES, SALES_AREAS } from "./data";
 import type { AutomationRule, Conversation, ConvStatus, DeliveryStatus, Message } from "./types";
 
 /**
@@ -89,6 +89,21 @@ export async function ingestEvent(evt: IncomingEvent): Promise<Conversation | nu
   if (!row) {
     if (evt.fromMe) return null; // balasan kita sendiri tidak membuka percakapan baru
     const classified = classifyIncoming(evt.text);
+    // Routing area otomatis (aturan r3): kota terbaca -> sales supervisor area.
+    let assigneeAwal = "Belum ditugaskan";
+    let labelsAwal = classified.labels;
+    try {
+      const aturan = await listAutomationRules();
+      if (classified.city && aturan.find((r) => r.id === "r3")?.enabled) {
+        const area = await cariAreaUntukKota(classified.city);
+        if (area) {
+          assigneeAwal = area.supervisor;
+          labelsAwal = [...new Set([...labelsAwal, "routing-area"])];
+        }
+      }
+    } catch {
+      /* routing gagal tidak boleh menggagalkan ingest */
+    }
     try {
       row = await db.conversation.create({
         data: {
@@ -102,7 +117,8 @@ export async function ingestEvent(evt: IncomingEvent): Promise<Conversation | nu
           category: classified.category,
           status: "new",
           intent: classified.intent,
-          labels: classified.labels,
+          assignee: assigneeAwal,
+          labels: labelsAwal,
           unread: 1,
           lastAt: time,
           messages: {
@@ -166,7 +182,32 @@ export async function ingestEvent(evt: IncomingEvent): Promise<Conversation | nu
   return toConversation(updated);
 }
 
+/**
+ * Automasi follow-up (aturan r5): percakapan terbuka yang pesan pelanggan
+ * terakhirnya >24 jam tanpa balasan kita menjadi berstatus followup.
+ * Dipanggil saat daftar dibaca (skala pilot kecil).
+ */
+export async function sapukanFollowup(): Promise<void> {
+  const aturan = await listAutomationRules();
+  if (!aturan.find((r) => r.id === "r5")?.enabled) return;
+  const db = getDb();
+  const batas = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const kandidat = await db.conversation.findMany({
+    where: { status: { in: ["new", "human"] } },
+    include: { messages: { orderBy: { seq: "desc" }, take: 5 } },
+  });
+  for (const c of kandidat) {
+    const terakhir = c.messages[0];
+    const dariPelanggan = [...c.messages].reverse().find((m) => m.role === "customer");
+    if (!terakhir || terakhir.role !== "customer") continue;
+    if (!dariPelanggan?.at || dariPelanggan.at > batas) continue;
+    await db.conversation.update({ where: { id: c.id }, data: { status: "followup" } });
+    console.log(`[cakra-inbox] follow-up >24 jam: ${c.phone}`);
+  }
+}
+
 export async function listConversations(): Promise<Conversation[]> {
+  await sapukanFollowup().catch(() => undefined);
   const db = getDb();
   const rows = await db.conversation.findMany({
     ...includeMessages,
@@ -320,6 +361,100 @@ export async function listAutomationRules(): Promise<AutomationRule[]> {
     data: AUTOMATION_RULES.map((r, i) => ({ ...r, sort: i })),
   });
   return [...AUTOMATION_RULES];
+}
+
+export interface CannedResponseRow {
+  id: string;
+  trigger: string;
+  text: string;
+}
+
+/** Template balasan tersimpan di server; seed dari daftar default bila kosong. */
+export async function listCannedResponses(): Promise<CannedResponseRow[]> {
+  const db = getDb();
+  const rows = await db.cannedResponse.findMany({ orderBy: { sort: "asc" } });
+  if (rows.length > 0) return rows.map(({ id, trigger, text }) => ({ id, trigger, text }));
+  await db.cannedResponse.createMany({
+    data: CANNED_RESPONSES.map((c, i) => ({ ...c, sort: i })),
+  });
+  const seeded = await db.cannedResponse.findMany({ orderBy: { sort: "asc" } });
+  return seeded.map(({ id, trigger, text }) => ({ id, trigger, text }));
+}
+
+export async function createCannedResponse(trigger: string, text: string): Promise<CannedResponseRow[]> {
+  const db = getDb();
+  const maks = await db.cannedResponse.aggregate({ _max: { sort: true } });
+  await db.cannedResponse.create({ data: { trigger, text, sort: (maks._max.sort ?? -1) + 1 } });
+  return listCannedResponses();
+}
+
+export async function deleteCannedResponse(id: string): Promise<CannedResponseRow[]> {
+  const db = getDb();
+  await db.cannedResponse.delete({ where: { id } }).catch(() => undefined);
+  return listCannedResponses();
+}
+
+export interface SalesAreaRow {
+  id: string;
+  area: string;
+  supervisor: string;
+  coverage: string;
+  cities: string[];
+}
+
+/** Wilayah sales tersimpan di server; seed dari daftar default bila kosong. */
+export async function listSalesAreas(): Promise<SalesAreaRow[]> {
+  const db = getDb();
+  const rows = await db.salesAreaSetting.findMany({ orderBy: { sort: "asc" } });
+  if (rows.length > 0) return rows;
+  await db.salesAreaSetting.createMany({
+    data: SALES_AREAS.map((s, i) => ({
+      area: s.area,
+      supervisor: s.supervisor,
+      coverage: s.coverage,
+      cities: s.coverage.split(",").map((c) => c.trim()).filter(Boolean),
+      sort: i,
+    })),
+  });
+  return db.salesAreaSetting.findMany({ orderBy: { sort: "asc" } });
+}
+
+export async function createSalesArea(data: {
+  area: string;
+  supervisor: string;
+  cities: string[];
+}): Promise<SalesAreaRow[]> {
+  const db = getDb();
+  const maks = await db.salesAreaSetting.aggregate({ _max: { sort: true } });
+  await db.salesAreaSetting.create({
+    data: {
+      area: data.area,
+      supervisor: data.supervisor,
+      cities: data.cities,
+      coverage: data.cities.join(", "),
+      sort: (maks._max.sort ?? -1) + 1,
+    },
+  });
+  return listSalesAreas();
+}
+
+export async function deleteSalesArea(id: string): Promise<SalesAreaRow[]> {
+  const db = getDb();
+  await db.salesAreaSetting.delete({ where: { id } }).catch(() => undefined);
+  return listSalesAreas();
+}
+
+/** Cari wilayah untuk satu kota (case-insensitive, termasuk daftar kota area). */
+export async function cariAreaUntukKota(kota: string): Promise<SalesAreaRow | null> {
+  const areas = await listSalesAreas();
+  const target = kota.trim().toLowerCase();
+  return (
+    areas.find(
+      (a) =>
+        a.cities.some((c) => c.toLowerCase() === target) ||
+        a.coverage.toLowerCase().split(",").map((c) => c.trim()).includes(target),
+    ) ?? null
+  );
 }
 
 export async function setAutomationRuleEnabled(id: string, enabled: boolean): Promise<AutomationRule[]> {

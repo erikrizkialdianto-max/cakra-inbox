@@ -123,6 +123,22 @@ model AutomationRuleSetting {
   updatedAt   DateTime @updatedAt
 }
 
+model CannedResponse {
+  id      String @id @default(cuid())
+  trigger String @unique
+  text    String
+  sort    Int    @default(0)
+}
+
+model SalesAreaSetting {
+  id         String   @id @default(cuid())
+  area       String   @unique
+  supervisor String
+  coverage   String   @default("")
+  cities     String[] @default([])
+  sort       Int      @default(0)
+}
+
 model AuditLog {
   id        String   @id @default(cuid())
   userId    String?
