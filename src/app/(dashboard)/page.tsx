@@ -22,7 +22,7 @@ import {
   TrendingUp,
   Users,
 } from "lucide-react";
-import { AUTOMATION_RULES, CANNED_RESPONSES, INITIAL_CONVERSATIONS, SALES_AREAS } from "@/lib/data";
+import { AUTOMATION_RULES, CANNED_RESPONSES, SALES_AREAS } from "@/lib/data";
 import { buildTabulasiRows, exportTabulasiCsv, exportTabulasiPdf, exportTabulasiXlsx } from "@/lib/tabulasi-export";
 import type { AutomationRule, Conversation, ConvStatus, SourceChannel } from "@/lib/types";
 
@@ -62,7 +62,7 @@ function initials(name: string): string {
 }
 
 export default function CakraInboxPage() {
-  const [conversations, setConversations] = useState<Conversation[]>(INITIAL_CONVERSATIONS);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
   const [live, setLive] = useState(false);
   const liveRef = useRef(false);
 
@@ -87,7 +87,7 @@ export default function CakraInboxPage() {
     const t = setInterval(() => void loadLive(), 5000);
     return () => clearInterval(t);
   }, [loadLive]);
-  const [activeId, setActiveId] = useState(INITIAL_CONVERSATIONS[0].id);
+  const [activeId, setActiveId] = useState("");
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState("");
@@ -725,8 +725,28 @@ export default function CakraInboxPage() {
                       </span>
                     )}
                     <p>{m.text}</p>
-                    <p className={`mt-1 text-right font-mono text-[10px] tabular-nums ${m.role === "customer" || m.role === "system" ? "text-slate-400" : "text-white/70"}`}>
-                      {m.time}
+                    <p className={`mt-1 flex items-center justify-end gap-2 font-mono text-[10px] tabular-nums ${m.role === "customer" || m.role === "system" ? "text-slate-400" : "text-white/70"}`}>
+                      {m.role === "agent" || m.role === "ai" ? (
+                        m.deliveryStatus === "gagal" ? (
+                          <>
+                            <span className="font-semibold text-rose-200">Gagal terkirim</span>
+                            <button
+                              onClick={async () => {
+                                await fetch(`/api/inbox/conversations/${active.id}/messages/${m.id}/retry`, { method: "POST" }).catch(() => null);
+                                void loadLive();
+                              }}
+                              className="rounded bg-white/20 px-1.5 py-0.5 font-sans font-semibold text-white hover:bg-white/30"
+                            >
+                              Kirim ulang
+                            </button>
+                          </>
+                        ) : m.deliveryStatus === "mengirim" ? (
+                          <span>Mengirim…</span>
+                        ) : (
+                          <span>Terkirim</span>
+                        )
+                      ) : null}
+                      <span>{m.time}</span>
                     </p>
                   </div>
                 </div>

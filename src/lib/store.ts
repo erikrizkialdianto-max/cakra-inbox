@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { getDb } from "./db";
 import { classifyIncoming } from "./classify";
 import { AUTOMATION_RULES } from "./data";
-import type { AutomationRule, Conversation, ConvStatus, Message } from "./types";
+import type { AutomationRule, Conversation, ConvStatus, DeliveryStatus, Message } from "./types";
 
 /**
  * Store percakapan di PostgreSQL (Prisma) — Fase 3. Sebelumnya berkas JSON
@@ -33,6 +33,7 @@ function toConversation(row: ConvRow): Conversation {
       id: m.externalId,
       role: m.role as Message["role"],
       text: m.text,
+      deliveryStatus: m.deliveryStatus as DeliveryStatus,
       time: m.time,
       at: m.at ? m.at.toISOString() : undefined,
     }));
@@ -92,7 +93,14 @@ export async function ingestEvent(evt: IncomingEvent): Promise<Conversation | nu
           unread: 1,
           lastAt: time,
           messages: {
-            create: { externalId: evt.externalId, role: "customer", text: evt.text, time, at },
+            create: {
+              externalId: evt.externalId,
+              role: "customer",
+              text: evt.text,
+              deliveryStatus: "masuk",
+              time,
+              at,
+            },
           },
         },
         ...includeMessages,
@@ -124,7 +132,14 @@ export async function ingestEvent(evt: IncomingEvent): Promise<Conversation | nu
       ...(evt.fromMe ? {} : { unread: { increment: 1 } }),
       ...(!evt.fromMe && realName && row.customer === row.phone ? { customer: realName } : {}),
       messages: {
-        create: { externalId: evt.externalId, role: evt.fromMe ? "agent" : "customer", text: evt.text, time, at },
+        create: {
+          externalId: evt.externalId,
+          role: evt.fromMe ? "agent" : "customer",
+          text: evt.text,
+          deliveryStatus: evt.fromMe ? "terkirim" : "masuk",
+          time,
+          at,
+        },
       },
     },
     ...includeMessages,
@@ -176,10 +191,20 @@ export async function clearPendingAiDraft(id: string): Promise<void> {
   });
 }
 
+/** Ubah status kirim satu pesan keluar (mengirim -> terkirim/gagal). */
+export async function setMessageDeliveryStatus(
+  externalId: string,
+  status: DeliveryStatus,
+): Promise<void> {
+  const db = getDb();
+  await db.message.update({ where: { externalId }, data: { deliveryStatus: status } });
+}
+
 export async function appendAgentMessage(
   id: string,
   text: string,
   role: "agent" | "ai" = "agent",
+  deliveryStatus: DeliveryStatus = "terkirim",
 ): Promise<Conversation | null> {
   const db = getDb();
   const conv = await getConversation(id);
@@ -192,10 +217,21 @@ export async function appendAgentMessage(
     (m) => (m.role === "agent" || m.role === "ai") && m.text === text && m.time === time,
   );
   if (echo) {
-    await db.message.update({ where: { externalId: echo.id }, data: { role } });
+    await db.message.update({
+      where: { externalId: echo.id },
+      data: { role, deliveryStatus },
+    });
   } else {
     await db.message.create({
-      data: { externalId: `local-${Date.now()}-${id}`, conversationId: id, role, text, time, at: now },
+      data: {
+        externalId: `local-${Date.now()}-${id}`,
+        conversationId: id,
+        role,
+        text,
+        deliveryStatus,
+        time,
+        at: now,
+      },
     });
   }
   const row = await db.conversation.update({

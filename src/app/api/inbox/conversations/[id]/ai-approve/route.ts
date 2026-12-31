@@ -2,11 +2,17 @@ import { NextResponse } from "next/server";
 import { isApiUser, requireApiUser } from "@/lib/auth/guard";
 import { sendViaWaPulse } from "@/lib/bridge";
 import { sendWhatsAppText } from "@/lib/whatsapp";
-import { appendAgentMessage, clearPendingAiDraft, getConversation } from "@/lib/store";
+import {
+  appendAgentMessage,
+  clearPendingAiDraft,
+  getConversation,
+  setMessageDeliveryStatus,
+} from "@/lib/store";
 
 /**
- * POST persetujuan draf AI: hanya dari sini draf dikirim ke WhatsApp.
- * Body opsional { text } untuk mengedit draf sebelum kirim.
+ * POST persetujuan draf AI: satu-satunya jalur draf terkirim ke WhatsApp.
+ * Body opsional { text } untuk mengedit draf sebelum kirim. Status pesan:
+ * mengirim -> terkirim (draf dibersihkan) / gagal (draf tetap menunggu).
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireApiUser();
@@ -21,6 +27,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const body = (await req.json().catch(() => null)) as { text?: string } | null;
   const text = (typeof body?.text === "string" && body.text.trim()) || conv.pendingAiDraft.text;
 
+  const sending = await appendAgentMessage(id, text, "ai", "mengirim");
+  const messageId = sending?.messages[sending.messages.length - 1]?.id;
+
   let delivered = false;
   try {
     await sendWhatsAppText(conv.phone, text);
@@ -28,14 +37,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   } catch {
     delivered = await sendViaWaPulse(conv.phone, text);
   }
+  if (messageId) {
+    await setMessageDeliveryStatus(messageId, delivered ? "terkirim" : "gagal");
+  }
   if (!delivered) {
+    const updated = await getConversation(id);
     return NextResponse.json(
-      { ok: false, error: "Gagal mengirim ke WhatsApp — draf tetap tersimpan untuk dicoba lagi" },
+      { ok: false, error: "Gagal mengirim ke WhatsApp — draf tetap tersimpan untuk dicoba lagi", conversation: updated },
       { status: 502 },
     );
   }
 
-  const updated = await appendAgentMessage(id, text, "ai");
   await clearPendingAiDraft(id);
+  const updated = await getConversation(id);
   return NextResponse.json({ ok: true, delivered: true, conversation: updated });
 }
