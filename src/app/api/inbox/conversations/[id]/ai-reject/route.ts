@@ -8,10 +8,10 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   if (!isApiUser(auth)) return auth;
 
   const { id } = await params;
-  const conv = getConversation(id);
+  const conv = await getConversation(id);
   if (!conv?.pendingAiDraft) {
     return NextResponse.json({ ok: false, error: "Tidak ada draf AI yang menunggu persetujuan" }, { status: 404 });
   }
-  clearPendingAiDraft(id);
-  return NextResponse.json({ ok: true, conversation: getConversation(id) });
+  await clearPendingAiDraft(id);
+  return NextResponse.json({ ok: true, conversation: await getConversation(id) });
 }

@@ -24,7 +24,7 @@ export async function POST(req: Request) {
   if (!externalId || !phone || !text) {
     return NextResponse.json({ ok: false, error: "externalId/phone/text wajib diisi" }, { status: 400 });
   }
-  const conv = ingestEvent({
+  const conv = await ingestEvent({
     externalId,
     phone,
     senderName: String(body.senderName ?? ""),

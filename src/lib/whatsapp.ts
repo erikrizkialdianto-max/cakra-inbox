@@ -180,7 +180,7 @@ export async function ensureWaStarted(): Promise<void> {
             }
           }
         }
-        const conv = ingestEvent({
+        const conv = await ingestEvent({
           externalId: String(msg.key.id),
           phone,
           // pushName pada pesan LID bisa kosong — nama kontak asli diambil

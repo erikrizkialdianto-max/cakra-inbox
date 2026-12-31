@@ -11,7 +11,7 @@ const schema = z.object({ id: z.string().min(1), enabled: z.boolean() });
 export async function GET() {
   const auth = await requireApiUser();
   if (!isApiUser(auth)) return auth;
-  return NextResponse.json({ rules: listAutomationRules() });
+  return NextResponse.json({ rules: await listAutomationRules() });
 }
 
 /** PATCH nyala/mati satu aturan — persisten di server. */
@@ -22,5 +22,5 @@ export async function PATCH(req: Request) {
   if (!parsed.success) {
     return NextResponse.json({ ok: false, error: "id dan enabled wajib" }, { status: 400 });
   }
-  return NextResponse.json({ ok: true, rules: setAutomationRuleEnabled(parsed.data.id, parsed.data.enabled) });
+  return NextResponse.json({ ok: true, rules: await setAutomationRuleEnabled(parsed.data.id, parsed.data.enabled) });
 }

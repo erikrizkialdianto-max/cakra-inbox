@@ -24,7 +24,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (!parsed.success) {
     return NextResponse.json({ ok: false, error: "Patch tidak valid" }, { status: 400 });
   }
-  const updated = updateConversation(id, parsed.data);
+  const updated = await updateConversation(id, parsed.data);
   if (!updated) {
     return NextResponse.json({ ok: false, error: "Percakapan tidak ditemukan" }, { status: 404 });
   }

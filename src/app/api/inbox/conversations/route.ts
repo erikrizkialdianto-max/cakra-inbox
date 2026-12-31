@@ -9,6 +9,6 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const user = await requireApiUser();
   if (!isApiUser(user)) return user;
-  const conversations = listConversations();
-  return NextResponse.json({ conversations, total: conversations.length, automationRules: listAutomationRules() });
+  const conversations = await listConversations();
+  return NextResponse.json({ conversations, total: conversations.length, automationRules: await listAutomationRules() });
 }

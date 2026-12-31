@@ -1,44 +1,16 @@
-import fs from "node:fs";
-import path from "node:path";
-import type { AutomationRule, Conversation, ConvStatus } from "./types";
+import type { Prisma } from "@prisma/client";
+import { getDb } from "./db";
 import { classifyIncoming } from "./classify";
 import { AUTOMATION_RULES } from "./data";
+import type { AutomationRule, Conversation, ConvStatus, Message } from "./types";
 
 /**
- * Store percakapan berbasis berkas JSON (MVP gateway). Webhook, daftar,
- * dan kirim balasan berjalan sebagai modul terpisah di bundle Next.js —
- * state memori per-route tidak terbagi, jadi berkas adalah sumber
- * kebenaran tunggalnya. Lokasi data dari CAKRA_INBOX_DATA_DIR (wajib di
- * server), default <cwd>/data proyek — tanpa path absolut mesin tertentu.
+ * Store percakapan di PostgreSQL (Prisma) — Fase 3. Sebelumnya berkas JSON
+ * `data/conversations.json`; migrasi sekali jalan lewat
+ * `npx tsx scripts/import-json-ke-postgres.ts` (berkas JSON tidak diubah).
+ * Sumber kebenaran kini tabel Conversation/Message/SeenEvent/
+ * AutomationRuleSetting di database `cakra_inbox` (PostgreSQL portabel lokal).
  */
-const DATA_DIR = process.env.CAKRA_INBOX_DATA_DIR || path.join(process.cwd(), "data");
-const DATA_FILE = path.join(DATA_DIR, "conversations.json");
-
-interface StoreShape {
-  seq: number;
-  seen: string[];
-  conversations: Conversation[];
-  automationRules?: AutomationRule[];
-}
-
-const emptyStore = (): StoreShape => ({ seq: 0, seen: [], conversations: [] });
-
-function load(): StoreShape {
-  // Selalu baca segar dari disk — cache modul bisa basi antar-route.
-  try {
-    return JSON.parse(fs.readFileSync(DATA_FILE, "utf8")) as StoreShape;
-  } catch {
-    return emptyStore();
-  }
-}
-
-function save(store: StoreShape): void {
-  // Gagal simpan harus terlihat sebagai error, bukan diam-diam hilang.
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  const tmp = DATA_FILE + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(store), "utf8");
-  fs.renameSync(tmp, DATA_FILE);
-}
 
 export interface IncomingEvent {
   externalId: string;
@@ -52,131 +24,186 @@ export interface IncomingEvent {
 const fmtTime = (iso: string): string =>
   new Date(iso).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
 
-export function ingestEvent(evt: IncomingEvent): Conversation | null {
-  const store = load();
-  if (store.seen.includes(evt.externalId)) return null;
-  store.seen.push(evt.externalId);
+type ConvRow = Prisma.ConversationGetPayload<{ include: { messages: true } }>;
 
-  const time = fmtTime(evt.timestamp);
-  const existing = store.conversations.find((c) => c.phone === evt.phone);
-  if (existing) {
-    // Dedup echo soket: balasan kita yang sama (teks persis, menit yang
-    // sama, sudah dicatat sebagai agent ATAU ai saat persetujuan/draf)
-    // tidak ditambahkan dua kali.
-    if (
-      evt.fromMe &&
-      existing.messages.some(
-        (m) => (m.role === "agent" || m.role === "ai") && m.text === evt.text && m.time === time,
-      )
-    ) {
-      save(store);
-      return existing;
-    }
-    existing.messages.push({
-      id: evt.externalId,
-      role: evt.fromMe ? "agent" : "customer",
-      text: evt.text,
-      time,
-      at: evt.timestamp,
-    });
-    existing.lastAt = time;
-    if (!evt.fromMe) existing.unread += 1;
-    // Nama kontak asli dari pushName/pesan: jangan biarkan nama nomor mentah.
-    const realName = evt.senderName?.trim();
-    if (!evt.fromMe && realName && existing.customer === existing.phone) {
-      existing.customer = realName;
-    }
-    save(store);
-    return existing;
-  }
-
-  // Pesan balasan kita sendiri (fromMe) tidak pernah membuka percakapan
-  // baru — tanpa pesan masuk sebelumnya, ia tidak punya lawan bicara.
-  if (evt.fromMe) {
-    save(store);
-    return null;
-  }
-
-  const classified = classifyIncoming(evt.text);
-  const conv: Conversation = {
-    id: `c${++store.seq}`,
-    customer: evt.senderName?.trim() || evt.phone,
-    phone: evt.phone,
-    city: classified.city,
-    source: classified.source,
-    category: classified.category,
-    status: evt.fromMe ? "human" : "new",
-    intent: classified.intent,
-    assignee: "Belum ditugaskan",
-    labels: classified.labels,
-    unread: evt.fromMe ? 0 : 1,
-    lastAt: time,
-    messages: [
-      { id: evt.externalId, role: evt.fromMe ? "agent" : "customer", text: evt.text, time, at: evt.timestamp },
-    ],
+function toConversation(row: ConvRow): Conversation {
+  const messages: Message[] = [...row.messages]
+    .sort((a, b) => a.seq - b.seq)
+    .map((m) => ({
+      id: m.externalId,
+      role: m.role as Message["role"],
+      text: m.text,
+      time: m.time,
+      at: m.at ? m.at.toISOString() : undefined,
+    }));
+  return {
+    id: row.id,
+    customer: row.customer,
+    phone: row.phone,
+    city: row.city,
+    source: row.source as Conversation["source"],
+    category: row.category as Conversation["category"],
+    status: row.status as ConvStatus,
+    intent: row.intent as Conversation["intent"],
+    assignee: row.assignee,
+    labels: [...row.labels],
+    unread: row.unread,
+    lastAt: row.lastAt,
+    messages,
+    pendingAiDraft:
+      row.pendingAiDraft && typeof row.pendingAiDraft === "object"
+        ? (row.pendingAiDraft as Conversation["pendingAiDraft"])
+        : undefined,
+    csat: (row.csat as Conversation["csat"]) ?? undefined,
   };
-  store.conversations.push(conv);
-  save(store);
-  console.log(`[cakra-inbox] prospek baru ${conv.phone} (${conv.source}/${conv.category})`);
-  return conv;
 }
 
-export function listConversations(): Conversation[] {
-  return [...load().conversations].reverse();
+const includeMessages = { include: { messages: { orderBy: { seq: "asc" as const } } } };
+
+export async function ingestEvent(evt: IncomingEvent): Promise<Conversation | null> {
+  const db = getDb();
+  // Dedup global per externalId — aman dari pesan bersamaan (unique constraint).
+  try {
+    await db.seenEvent.create({ data: { externalId: evt.externalId } });
+  } catch {
+    return null; // sudah pernah diingest
+  }
+  const time = fmtTime(evt.timestamp);
+  const at = new Date(evt.timestamp);
+
+  let row = await db.conversation.findUnique({ where: { phone: evt.phone }, ...includeMessages });
+  if (!row) {
+    if (evt.fromMe) return null; // balasan kita sendiri tidak membuka percakapan baru
+    const classified = classifyIncoming(evt.text);
+    try {
+      row = await db.conversation.create({
+        data: {
+          // ID warisan c<N> dipertahankan dari store JSON lama bila tersedia urutannya;
+          // percakapan baru memakai cuid agar bebas tabrakan antar-proses.
+          id: `c${evt.phone}-${Date.now().toString(36)}`,
+          customer: evt.senderName?.trim() || evt.phone,
+          phone: evt.phone,
+          city: classified.city,
+          source: classified.source,
+          category: classified.category,
+          status: "new",
+          intent: classified.intent,
+          labels: classified.labels,
+          unread: 1,
+          lastAt: time,
+          messages: {
+            create: { externalId: evt.externalId, role: "customer", text: evt.text, time, at },
+          },
+        },
+        ...includeMessages,
+      });
+    } catch {
+      // Balapan dua proses membuat nomor yang sama: ambil yang menang.
+      row = await db.conversation.findUnique({ where: { phone: evt.phone }, ...includeMessages });
+      if (!row) throw new Error(`gagal membuat percakapan untuk ${evt.phone}`);
+      return toConversation(row);
+    }
+    console.log(`[cakra-inbox] prospek baru ${row.phone} (${row.source}/${row.category})`);
+    return toConversation(row);
+  }
+
+  // Dedup echo soket: balasan kita yang sama (teks persis, menit yang sama,
+  // sudah tercatat sebagai agent ATAU ai) tidak ditambahkan dua kali.
+  if (
+    evt.fromMe &&
+    row.messages.some((m) => (m.role === "agent" || m.role === "ai") && m.text === evt.text && m.time === time)
+  ) {
+    return toConversation(row);
+  }
+
+  const realName = evt.senderName?.trim();
+  const updated = await db.conversation.update({
+    where: { id: row.id },
+    data: {
+      lastAt: time,
+      ...(evt.fromMe ? {} : { unread: { increment: 1 } }),
+      ...(!evt.fromMe && realName && row.customer === row.phone ? { customer: realName } : {}),
+      messages: {
+        create: { externalId: evt.externalId, role: evt.fromMe ? "agent" : "customer", text: evt.text, time, at },
+      },
+    },
+    ...includeMessages,
+  });
+  return toConversation(updated);
 }
 
-export function getConversation(id: string): Conversation | null {
-  return load().conversations.find((c) => c.id === id) ?? null;
+export async function listConversations(): Promise<Conversation[]> {
+  const db = getDb();
+  const rows = await db.conversation.findMany({
+    ...includeMessages,
+    orderBy: { updatedAt: "desc" },
+  });
+  return rows.map(toConversation);
+}
+
+export async function getConversation(id: string): Promise<Conversation | null> {
+  const db = getDb();
+  const row = await db.conversation.findUnique({ where: { id }, ...includeMessages });
+  return row ? toConversation(row) : null;
 }
 
 /** Simpan draf AI yang menunggu persetujuan (tidak dikirim ke WhatsApp). */
-export function setPendingAiDraft(
+export async function setPendingAiDraft(
   id: string,
   draft: { text: string; citations: number; confidence: number; createdAt: string },
-): Conversation | null {
-  const store = load();
-  const conv = store.conversations.find((c) => c.id === id);
-  if (!conv) return null;
-  conv.pendingAiDraft = draft;
-  conv.status = "ai-review";
-  save(store);
-  return conv;
+): Promise<Conversation | null> {
+  const db = getDb();
+  try {
+    const row = await db.conversation.update({
+      where: { id },
+      data: { pendingAiDraft: draft, status: "ai-review" },
+      ...includeMessages,
+    });
+    return toConversation(row);
+  } catch {
+    return null;
+  }
 }
 
 /** Hapus draf pending (setelah dikirim atau ditolak). */
-export function clearPendingAiDraft(id: string): void {
-  const store = load();
-  const conv = store.conversations.find((c) => c.id === id);
-  if (!conv?.pendingAiDraft) return;
-  delete conv.pendingAiDraft;
-  if (conv.status === "ai-review") conv.status = "human";
-  save(store);
+export async function clearPendingAiDraft(id: string): Promise<void> {
+  const db = getDb();
+  const row = await db.conversation.findUnique({ where: { id }, select: { pendingAiDraft: true, status: true } });
+  if (!row?.pendingAiDraft) return;
+  await db.conversation.update({
+    where: { id },
+    data: { pendingAiDraft: undefined, ...(row.status === "ai-review" ? { status: "human" } : {}) },
+  });
 }
 
-export function appendAgentMessage(id: string, text: string, role: "agent" | "ai" = "agent"): Conversation | null {
-  const store = load();
-  const conv = store.conversations.find((c) => c.id === id);
+export async function appendAgentMessage(
+  id: string,
+  text: string,
+  role: "agent" | "ai" = "agent",
+): Promise<Conversation | null> {
+  const db = getDb();
+  const conv = await getConversation(id);
   if (!conv) return null;
   const now = new Date();
   const time = now.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
   // Echo soket (fromMe) bisa tiba lebih dulu saat pengiriman berjalan:
-  // bila teks yang sama sudah tercatat di menit ini, cukup naikkan
-  // labelnya (agent -> ai) — jangan dobel.
+  // bila teks yang sama sudah tercatat di menit ini, cukup naikkan labelnya.
   const echo = [...conv.messages].reverse().find(
     (m) => (m.role === "agent" || m.role === "ai") && m.text === text && m.time === time,
   );
   if (echo) {
-    echo.role = role;
-    echo.at = echo.at ?? now.toISOString();
+    await db.message.update({ where: { externalId: echo.id }, data: { role } });
   } else {
-    conv.messages.push({ id: `local-${Date.now()}`, role, text, time, at: now.toISOString() });
+    await db.message.create({
+      data: { externalId: `local-${Date.now()}-${id}`, conversationId: id, role, text, time, at: now },
+    });
   }
-  // Label AI tersimpan eksplisit lewat save() di bawah (bukan mutasi diam-diam).
-  conv.status = role === "ai" ? "ai" : "human";
-  conv.unread = 0;
-  conv.lastAt = conv.messages[conv.messages.length - 1].time;
-  save(store);
-  return conv;
+  const row = await db.conversation.update({
+    where: { id },
+    data: { status: role === "ai" ? "ai" : "human", unread: 0, lastAt: time },
+    ...includeMessages,
+  });
+  return toConversation(row);
 }
 
 export interface ConversationPatch {
@@ -188,30 +215,44 @@ export interface ConversationPatch {
 }
 
 /** Patch status/penugasan/label/CSAT yang tersimpan di server (anti tertimpa polling). */
-export function updateConversation(id: string, patch: ConversationPatch): Conversation | null {
-  const store = load();
-  const conv = store.conversations.find((c) => c.id === id);
-  if (!conv) return null;
-  if (patch.status) conv.status = patch.status;
-  if (patch.assignee !== undefined) conv.assignee = patch.assignee;
-  if (patch.labels) conv.labels = [...new Set(patch.labels)];
-  if (patch.csat) conv.csat = patch.csat;
-  if (patch.unread !== undefined) conv.unread = patch.unread;
-  save(store);
-  return conv;
+export async function updateConversation(id: string, patch: ConversationPatch): Promise<Conversation | null> {
+  const db = getDb();
+  try {
+    const row = await db.conversation.update({
+      where: { id },
+      data: {
+        ...(patch.status ? { status: patch.status } : {}),
+        ...(patch.assignee !== undefined ? { assignee: patch.assignee } : {}),
+        ...(patch.labels ? { labels: [...new Set(patch.labels)] } : {}),
+        ...(patch.csat ? { csat: patch.csat } : {}),
+        ...(patch.unread !== undefined ? { unread: patch.unread } : {}),
+      },
+      ...includeMessages,
+    });
+    return toConversation(row);
+  } catch {
+    return null;
+  }
 }
 
-/** Aturan automasi tersimpan di server; seed dari daftar default bila belum ada. */
-export function listAutomationRules(): AutomationRule[] {
-  return load().automationRules ?? AUTOMATION_RULES;
+/** Aturan automasi tersimpan di server; seed dari daftar default bila tabel masih kosong. */
+export async function listAutomationRules(): Promise<AutomationRule[]> {
+  const db = getDb();
+  const rows = await db.automationRuleSetting.findMany({ orderBy: { sort: "asc" } });
+  if (rows.length > 0) return rows.map(({ sort: _sort, updatedAt: _u, ...r }) => r);
+  await db.automationRuleSetting.createMany({
+    data: AUTOMATION_RULES.map((r, i) => ({ ...r, sort: i })),
+  });
+  return [...AUTOMATION_RULES];
 }
 
-export function setAutomationRuleEnabled(id: string, enabled: boolean): AutomationRule[] {
-  const store = load();
-  const rules = (store.automationRules ?? AUTOMATION_RULES).map((r) =>
-    r.id === id ? { ...r, enabled } : r,
-  );
-  store.automationRules = rules;
-  save(store);
-  return rules;
+export async function setAutomationRuleEnabled(id: string, enabled: boolean): Promise<AutomationRule[]> {
+  const db = getDb();
+  await db.automationRuleSetting.upsert({
+    where: { id },
+    update: { enabled },
+    create: { id, name: id, triggerLabel: "", action: "", enabled, sort: 999 },
+  });
+  const rows = await db.automationRuleSetting.findMany({ orderBy: { sort: "asc" } });
+  return rows.map(({ sort: _sort, updatedAt: _u, ...r }) => r);
 }

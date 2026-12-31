@@ -16,7 +16,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const auth = await requireApiUser();
   if (!isApiUser(auth)) return auth;
   const { id } = await params;
-  const conv = getConversation(id);
+  const conv = await getConversation(id);
   if (!conv) return NextResponse.json({ ok: false, error: "Percakapan tidak ditemukan" }, { status: 404 });
 
   const parsed = schema.safeParse(await req.json().catch(() => null));
@@ -38,6 +38,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       { status: 502 },
     );
   }
-  const updated = appendAgentMessage(id, parsed.data.text);
+  const updated = await appendAgentMessage(id, parsed.data.text);
   return NextResponse.json({ ok: true, delivered, conversation: updated });
 }

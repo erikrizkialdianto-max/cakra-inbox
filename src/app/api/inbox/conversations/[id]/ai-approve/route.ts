@@ -13,7 +13,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!isApiUser(auth)) return auth;
 
   const { id } = await params;
-  const conv = getConversation(id);
+  const conv = await getConversation(id);
   if (!conv?.pendingAiDraft) {
     return NextResponse.json({ ok: false, error: "Tidak ada draf AI yang menunggu persetujuan" }, { status: 404 });
   }
@@ -35,7 +35,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     );
   }
 
-  const updated = appendAgentMessage(id, text, "ai");
-  clearPendingAiDraft(id);
+  const updated = await appendAgentMessage(id, text, "ai");
+  await clearPendingAiDraft(id);
   return NextResponse.json({ ok: true, delivered: true, conversation: updated });
 }
