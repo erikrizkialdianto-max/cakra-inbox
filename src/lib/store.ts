@@ -62,6 +62,15 @@ export function ingestEvent(evt: IncomingEvent): Conversation | null {
   const time = fmtTime(evt.timestamp);
   const existing = store.conversations.find((c) => c.phone === evt.phone);
   if (existing) {
+    // Dedup echo soket: balasan agen yang sama (teks persis, menit yang
+    // sama, sudah dicatat appendAgentMessage) tidak ditambahkan dua kali.
+    if (
+      evt.fromMe &&
+      existing.messages.some((m) => m.role === "agent" && m.text === evt.text && m.time === time)
+    ) {
+      save(store);
+      return existing;
+    }
     existing.messages.push({
       id: evt.externalId,
       role: evt.fromMe ? "agent" : "customer",
@@ -70,8 +79,20 @@ export function ingestEvent(evt: IncomingEvent): Conversation | null {
     });
     existing.lastAt = time;
     if (!evt.fromMe) existing.unread += 1;
+    // Nama kontak asli dari pushName/pesan: jangan biarkan nama nomor mentah.
+    const realName = evt.senderName?.trim();
+    if (!evt.fromMe && realName && existing.customer === existing.phone) {
+      existing.customer = realName;
+    }
     save(store);
     return existing;
+  }
+
+  // Pesan balasan kita sendiri (fromMe) tidak pernah membuka percakapan
+  // baru — tanpa pesan masuk sebelumnya, ia tidak punya lawan bicara.
+  if (evt.fromMe) {
+    save(store);
+    return null;
   }
 
   const classified = classifyIncoming(evt.text);

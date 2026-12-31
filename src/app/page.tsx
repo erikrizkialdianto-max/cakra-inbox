@@ -160,12 +160,17 @@ export default function CakraInboxPage() {
     sendingRef.current = true;
     const convId = active.id;
     const prev = conversations;
-    mutate(convId, (c) => ({
-      ...c,
-      status: "human",
-      unread: 0,
-      messages: [...c.messages, { id: `m${Date.now()}`, role: "agent", text, time: "Sekarang" }],
-    }));
+    // Optimistic HANYA di mode demo: mode live menunggu catatan server
+    // (appendAgentMessage) lalu polling — tanpa ini satu kiriman tercatat
+    // tiga kali (optimistic + server + echo soket).
+    if (!liveRef.current) {
+      mutate(convId, (c) => ({
+        ...c,
+        status: "human",
+        unread: 0,
+        messages: [...c.messages, { id: `m${Date.now()}`, role: "agent", text, time: "Sekarang" }],
+      }));
+    }
     setDraft("");
     if (liveRef.current) {
       try {
