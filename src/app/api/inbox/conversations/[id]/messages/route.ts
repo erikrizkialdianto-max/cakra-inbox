@@ -2,15 +2,15 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { sendViaWaPulse } from "@/lib/bridge";
 import { sendWhatsAppText } from "@/lib/whatsapp";
-import { appendAgentMessage, getConversation } from "@/lib/store";
+import { appendAgentMessage, getConversation, setMessageDeliveryStatus } from "@/lib/store";
 import { isApiUser, requireApiUser } from "@/lib/auth/guard";
 
 const schema = z.object({ text: z.string().min(1).max(4000) });
 
 /**
- * POST balasan agen: simpan ke percakapan lokal, lalu kirim ke WhatsApp
- * prospek — utama lewat soket CakraInbox sendiri; bila soketnya belum
- * terhubung, fallback lewat jembatan WaPulse (`POST /api/inbox/send`).
+ * POST balasan agen: catat sebagai "mengirim", kirim ke WhatsApp prospek
+ * (soket sendiri, fallback jembatan WaPulse), lalu tandai "terkirim" atau
+ * "gagal" (bisa dikirim ulang dari UI). Urutan ini membuat statusnya jujur.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireApiUser();
@@ -24,7 +24,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ ok: false, error: "text wajib diisi" }, { status: 400 });
   }
 
-  // Kirim DULU, baru catat: pesan gagal tidak pernah tampil seolah terkirim.
+  const sending = await appendAgentMessage(id, parsed.data.text, "agent", "mengirim");
+  const messageId = sending?.messages[sending.messages.length - 1]?.id;
+
   let delivered = false;
   try {
     await sendWhatsAppText(conv.phone, parsed.data.text);
@@ -32,12 +34,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   } catch {
     delivered = await sendViaWaPulse(conv.phone, parsed.data.text);
   }
+  if (messageId) {
+    await setMessageDeliveryStatus(messageId, delivered ? "terkirim" : "gagal");
+  }
+  const updated = await getConversation(id);
   if (!delivered) {
     return NextResponse.json(
-      { ok: false, delivered: false, error: "Gagal mengirim ke WhatsApp — pesan tidak dicatat" },
+      { ok: false, delivered: false, error: "Gagal mengirim ke WhatsApp — pesan ditandai gagal dan bisa dikirim ulang", conversation: updated },
       { status: 502 },
     );
   }
-  const updated = await appendAgentMessage(id, parsed.data.text);
   return NextResponse.json({ ok: true, delivered, conversation: updated });
 }

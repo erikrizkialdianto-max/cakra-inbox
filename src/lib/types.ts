@@ -3,10 +3,14 @@ export type Category = "Daftar Agen" | "Grosir" | "SKT" | "SKM" | "SPM" | "LTLN"
 export type ConvStatus = "new" | "ai" | "ai-review" | "human" | "followup" | "closed";
 export type Intent = "baru" | "siap_mitra" | "tanya_produk" | "followup" | "closed";
 
+export type DeliveryStatus = "masuk" | "mengirim" | "terkirim" | "gagal";
+
 export interface Message {
   id: string;
   role: "customer" | "agent" | "ai" | "system";
   text: string;
+  /** Status kirim untuk pesan keluar; pesan masuk = "masuk". */
+  deliveryStatus?: DeliveryStatus;
   /** Jam tampil (lama, dipertahankan untuk kompatibilitas). */
   time: string;
   /** Timestamp ISO asli pesan — dasar follow-up & laporan per periode. */
