@@ -82,7 +82,7 @@ export async function draftAiReplyForMessage(
   conversationId: string,
   customerText: string,
 ): Promise<AiDraftOutcome> {
-  const conv = getConversation(conversationId);
+  const conv = await getConversation(conversationId);
   if (!conv) return { drafted: false, reason: "conversation-not-found" };
 
   const context =
@@ -103,7 +103,7 @@ export async function draftAiReplyForMessage(
     return { drafted: false, reason: "not-confident" };
   }
 
-  setPendingAiDraft(conversationId, {
+  await setPendingAiDraft(conversationId, {
     text: result.answer,
     citations: result.citations.length,
     confidence: result.confidence,

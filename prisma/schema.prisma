@@ -49,6 +49,58 @@ model WhatsAppAccount {
   @@unique([label])
 }
 
+model Conversation {
+  id             String    @id
+  phone          String    @unique
+  customer       String
+  city           String    @default("")
+  source         String    @default("MANUAL")
+  category       String    @default("Lainnya")
+  status         String    @default("new")
+  intent         String    @default("baru")
+  assignee       String    @default("Belum ditugaskan")
+  labels         String[]  @default([])
+  unread         Int       @default(0)
+  lastAt         String    @default("")
+  pendingAiDraft Json?
+  csat           Int?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  messages       Message[]
+
+  @@index([status], map: "conversation_status_idx")
+  @@index([updatedAt], map: "conversation_updated_idx")
+}
+
+model Message {
+  seq            Int      @id @default(autoincrement())
+  externalId     String   @unique
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           String
+  text           String
+  time           String   @default("")
+  at             DateTime?
+  createdAt      DateTime @default(now())
+
+  @@index([conversationId, seq], map: "message_conv_seq_idx")
+}
+
+model SeenEvent {
+  externalId String   @id
+  createdAt  DateTime @default(now())
+}
+
+model AutomationRuleSetting {
+  id          String   @id
+  name        String
+  triggerLabel String
+  action      String
+  enabled     Boolean  @default(true)
+  sort        Int      @default(0)
+  updatedAt   DateTime @updatedAt
+}
+
 model AuditLog {
   id        String   @id @default(cuid())
   userId    String?
