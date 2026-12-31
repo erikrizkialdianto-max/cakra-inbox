@@ -210,9 +210,12 @@ export default function CakraInboxPage() {
     <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-900">
       {/* ── Kolom ikon kiri (ala respond.io) ─────────────────────────────── */}
       <aside className="flex w-16 shrink-0 flex-col items-center gap-1 border-r border-slate-200 bg-white py-3">
-        <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 font-black text-white shadow">
-          C
-        </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/logo-cakra-gkn.png"
+          alt="PT Cakra Guna Karya Nusa"
+          className="mb-3 size-11 rounded-xl object-cover shadow"
+        />
         {[
           { icon: Inbox, label: "Inbox", view: "inbox" as const, active: mainView === "inbox" },
           { icon: MessageCircle, label: "Chat", view: "inbox" as const, active: false },

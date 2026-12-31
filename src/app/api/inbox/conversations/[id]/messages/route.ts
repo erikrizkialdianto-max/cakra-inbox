@@ -3,6 +3,7 @@ import { z } from "zod";
 import { sendViaWaPulse } from "@/lib/bridge";
 import { sendWhatsAppText } from "@/lib/whatsapp";
 import { appendAgentMessage, getConversation } from "@/lib/store";
+import { isApiUser, requireApiUser } from "@/lib/auth/guard";
 
 const schema = z.object({ text: z.string().min(1).max(4000) });
 
@@ -12,6 +13,8 @@ const schema = z.object({ text: z.string().min(1).max(4000) });
  * terhubung, fallback lewat jembatan WaPulse (`POST /api/inbox/send`).
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const auth = await requireApiUser();
+  if (!isApiUser(auth)) return auth;
   const { id } = await params;
   const conv = getConversation(id);
   if (!conv) return NextResponse.json({ ok: false, error: "Percakapan tidak ditemukan" }, { status: 404 });
