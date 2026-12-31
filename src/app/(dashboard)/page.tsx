@@ -96,6 +96,35 @@ export default function CakraInboxPage() {
   const [bellOpen, setBellOpen] = useState(false);
   const [mainView, setMainView] = useState<"inbox" | "contacts" | "analytics" | "ai" | "settings">("inbox");
   const [contactQuery, setContactQuery] = useState("");
+  const [me, setMe] = useState<{ id: string; name: string; role: string } | null>(null);
+  const [teamUsers, setTeamUsers] = useState<Array<{ id: string; name: string; email: string; role: string }>>([]);
+  const [mineOnly, setMineOnly] = useState(false);
+  const [noteDraft, setNoteDraft] = useState("");
+
+  useEffect(() => {
+    setNoteDraft("");
+  }, [activeId]);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [meRes, usersRes] = await Promise.all([
+          fetch("/api/auth/me", { cache: "no-store" }),
+          fetch("/api/users", { cache: "no-store" }),
+        ]);
+        if (meRes.ok) {
+          const j = (await meRes.json()) as { user?: { id: string; name: string; role: string } };
+          if (j.user) setMe(j.user);
+        }
+        if (usersRes.ok) {
+          const j = (await usersRes.json()) as { users?: typeof teamUsers };
+          if (Array.isArray(j.users)) setTeamUsers(j.users);
+        }
+      } catch {
+        /* abaikan — penugasan/filter tetap berfungsi tanpa data user */
+      }
+    })();
+  }, []);
   const [wa, setWa] = useState<{ state: string; qrDataUrl: string | null; phone: string | null }>({
     state: "offline",
     qrDataUrl: null,
@@ -138,10 +167,11 @@ export default function CakraInboxPage() {
     const q = query.trim().toLowerCase();
     return conversations.filter((c) => {
       if (filter !== "all" && c.status !== filter) return false;
+      if (mineOnly && me && c.assigneeId !== me.id && c.assignee !== me.name) return false;
       if (!q) return true;
       return `${c.customer} ${c.phone} ${c.city} ${c.category}`.toLowerCase().includes(q);
     });
-  }, [conversations, filter, query]);
+  }, [conversations, filter, query, mineOnly, me]);
 
   const stats = useMemo(() => {
     const bySource = (["IG", "FB", "TT", "WEB"] as SourceChannel[]).map(
@@ -264,6 +294,7 @@ export default function CakraInboxPage() {
     if (!found) return;
     void patchConversation(active.id, {
       assignee: found.supervisor,
+      assigneeId: null,
       labels: [...new Set([...active.labels, "routing-area"])],
     });
   };
@@ -604,6 +635,15 @@ export default function CakraInboxPage() {
                 {f.label}
               </button>
             ))}
+            <button
+              onClick={() => setMineOnly((v) => !v)}
+              className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                mineOnly ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+              title={me ? `Hanya tugas ${me.name}` : "Hanya tugas saya"}
+            >
+              Chat saya
+            </button>
           </div>
         </header>
 
@@ -907,6 +947,71 @@ export default function CakraInboxPage() {
                   <span className="shrink-0 text-slate-500">Penanggung jawab</span>
                   <b className="text-brand-700">{active.assignee}</b>
                 </p>
+              </div>
+
+              <div>
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Tugaskan ke</p>
+                <select
+                  value={active.assigneeId ?? ""}
+                  onChange={(e) => {
+                    const userId = e.target.value;
+                    const found = teamUsers.find((u) => u.id === userId);
+                    void patchConversation(active.id, {
+                      assigneeId: userId || null,
+                      assignee: found ? found.name : "Belum ditugaskan",
+                    });
+                  }}
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm outline-none focus:border-brand-400"
+                  aria-label="Tugaskan percakapan"
+                >
+                  <option value="">Belum ditugaskan</option>
+                  {teamUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} ({u.role.replaceAll("_", " ")})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  Catatan internal ({active.notes?.length ?? 0})
+                </p>
+                <div className="space-y-2">
+                  {(active.notes ?? []).map((n) => (
+                    <div key={n.id} className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-slate-700">
+                      <p className="whitespace-pre-wrap">{n.text}</p>
+                      <p className="mt-1 font-mono text-[10px] tabular-nums text-slate-400">
+                        {n.authorName} · {new Date(n.createdAt).toLocaleString("id-ID")}
+                      </p>
+                    </div>
+                  ))}
+                  {!(active.notes?.length) && <p className="text-xs text-slate-400">Belum ada catatan internal.</p>}
+                </div>
+                <textarea
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                  rows={2}
+                  placeholder="Tulis catatan untuk tim (tidak terkirim ke pelanggan)…"
+                  className="mt-2 w-full resize-none rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm outline-none focus:border-brand-400"
+                />
+                <button
+                  disabled={!noteDraft.trim()}
+                  onClick={async () => {
+                    const res = await fetch(`/api/inbox/conversations/${active.id}/notes`, {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ text: noteDraft.trim() }),
+                    }).catch(() => null);
+                    if (res?.ok) {
+                      setNoteDraft("");
+                      void loadLive();
+                    }
+                  }}
+                  className="mt-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-40"
+                >
+                  Tambah catatan
+                </button>
               </div>
 
               <div>

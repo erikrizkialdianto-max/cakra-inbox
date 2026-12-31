@@ -24,7 +24,7 @@ export interface IncomingEvent {
 const fmtTime = (iso: string): string =>
   new Date(iso).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
 
-type ConvRow = Prisma.ConversationGetPayload<{ include: { messages: true } }>;
+type ConvRow = Prisma.ConversationGetPayload<{ include: { messages: true; notes: true } }>;
 
 function toConversation(row: ConvRow): Conversation {
   const messages: Message[] = [...row.messages]
@@ -47,6 +47,10 @@ function toConversation(row: ConvRow): Conversation {
     status: row.status as ConvStatus,
     intent: row.intent as Conversation["intent"],
     assignee: row.assignee,
+    assigneeId: row.assigneeId,
+    notes: [...row.notes]
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((n) => ({ id: n.id, authorName: n.authorName, text: n.text, createdAt: n.createdAt.toISOString() })),
     labels: [...row.labels],
     unread: row.unread,
     lastAt: row.lastAt,
@@ -59,7 +63,12 @@ function toConversation(row: ConvRow): Conversation {
   };
 }
 
-const includeMessages = { include: { messages: { orderBy: { seq: "asc" as const } } } };
+const includeMessages = {
+  include: {
+    messages: { orderBy: { seq: "asc" as const } },
+    notes: { orderBy: { createdAt: "asc" as const } },
+  },
+};
 
 export async function ingestEvent(evt: IncomingEvent): Promise<Conversation | null> {
   const db = getDb();
@@ -245,6 +254,7 @@ export async function appendAgentMessage(
 export interface ConversationPatch {
   status?: ConvStatus;
   assignee?: string;
+  assigneeId?: string | null;
   labels?: string[];
   csat?: 1 | 2 | 3 | 4 | 5;
   unread?: number;
@@ -259,6 +269,7 @@ export async function updateConversation(id: string, patch: ConversationPatch): 
       data: {
         ...(patch.status ? { status: patch.status } : {}),
         ...(patch.assignee !== undefined ? { assignee: patch.assignee } : {}),
+        ...(patch.assigneeId !== undefined ? { assigneeId: patch.assigneeId } : {}),
         ...(patch.labels ? { labels: [...new Set(patch.labels)] } : {}),
         ...(patch.csat ? { csat: patch.csat } : {}),
         ...(patch.unread !== undefined ? { unread: patch.unread } : {}),
@@ -269,6 +280,21 @@ export async function updateConversation(id: string, patch: ConversationPatch): 
   } catch {
     return null;
   }
+}
+
+/** Catatan internal satu percakapan (terbaru di akhir). */
+export async function addConversationNote(
+  conversationId: string,
+  author: { id: string; name: string },
+  text: string,
+): Promise<Conversation | null> {
+  const db = getDb();
+  const conv = await db.conversation.findUnique({ where: { id: conversationId }, select: { id: true } });
+  if (!conv) return null;
+  await db.conversationNote.create({
+    data: { conversationId, authorId: author.id, authorName: author.name, text },
+  });
+  return getConversation(conversationId);
 }
 
 /** Aturan automasi tersimpan di server; seed dari daftar default bila tabel masih kosong. */

@@ -9,6 +9,7 @@ const schema = z
   .object({
     status: z.enum(["new", "ai", "ai-review", "human", "followup", "closed"]).optional(),
     assignee: z.string().trim().min(1).max(160).optional(),
+    assigneeId: z.string().trim().min(1).max(64).nullable().optional(),
     labels: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
     csat: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5)]).optional(),
     unread: z.number().int().min(0).max(9999).optional(),

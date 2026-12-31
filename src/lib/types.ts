@@ -17,6 +17,13 @@ export interface Message {
   at?: string;
 }
 
+export interface ConversationNote {
+  id: string;
+  authorName: string;
+  text: string;
+  createdAt: string;
+}
+
 export interface Conversation {
   id: string;
   customer: string;
@@ -28,6 +35,9 @@ export interface Conversation {
   status: ConvStatus;
   intent: Intent;
   assignee: string;
+  /** ID user tertugas (Fase 2); null/kosong = nama bebas dari routing area. */
+  assigneeId?: string | null;
+  notes?: ConversationNote[];
   labels: string[];
   unread: number;
   lastAt: string;

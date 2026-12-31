@@ -17,8 +17,22 @@ export function findUserById(id: string) {
   return getDb().user.findUnique({ where: { id } });
 }
 
-export function createLocalUser(data: { email: string; name: string; passwordHash: string }) {
+export function createLocalUser(data: {
+  email: string;
+  name: string;
+  passwordHash: string;
+  role?: "SUPER_ADMIN" | "SUPERVISOR" | "CS" | "SALES";
+}) {
   return getDb().user.create({ data });
+}
+
+/** Daftar user aktif minimal (id/nama/email/role) untuk dropdown penugasan. */
+export function listActiveUsers() {
+  return getDb().user.findMany({
+    where: { isActive: true },
+    select: { id: true, email: true, name: true, role: true },
+    orderBy: { name: "asc" },
+  });
 }
 
 export function setPasswordHash(id: string, passwordHash: string) {
