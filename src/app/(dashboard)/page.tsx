@@ -724,7 +724,7 @@ export default function CakraInboxPage() {
       {mainView === "inbox" && (
         <>
       {/* ── Kolom daftar percakapan ──────────────────────────────────────── */}
-      <section className="flex w-[340px] shrink-0 flex-col border-r border-slate-200 bg-white">
+      <section className={`flex w-[340px] shrink-0 flex-col border-r border-slate-200 bg-white max-md:w-full ${activeId ? "max-md:hidden" : ""}`}>
         <header className="border-b border-slate-100 px-4 pb-3 pt-4">
           <div className="flex items-center justify-between">
             <h1 className="text-base font-bold">
@@ -839,15 +839,24 @@ export default function CakraInboxPage() {
       </section>
 
       {/* ── Pane chat ─────────────────────────────────────────────────────── */}
-      <section className="flex min-w-0 flex-1 flex-col bg-slate-50">
+      <section className={`flex min-w-0 flex-1 flex-col bg-slate-50 ${activeId ? "" : "max-md:hidden"}`}>
         {active ? (
           <>
             <header className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3">
-              <div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setActiveId("")}
+                  className="hidden h-8 items-center rounded-lg border border-slate-200 px-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 max-md:flex"
+                  aria-label="Kembali ke daftar percakapan"
+                >
+                  ← Daftar
+                </button>
+                <div>
                 <p className="text-sm font-bold">{active.customer}</p>
                 <p className="flex items-center gap-2 font-mono text-[11px] tabular-nums text-slate-500">
                   <Phone className="size-3" /> {active.phone} · {active.city}
                 </p>
+                </div>
               </div>
               <div className="flex items-center gap-2">
                 <select
