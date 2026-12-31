@@ -6,11 +6,13 @@ import { createLocalUser, createUser, findUserByEmail, findUserByGoogleSubject }
 import { logEvent } from "@/lib/logging";
 import { dummyHash, hashPassword, verifyPassword } from "./passwords";
 
+export type UserRole = "SUPER_ADMIN" | "SUPERVISOR" | "CS" | "SALES";
+
 export interface SessionUser {
   id: string;
   email: string;
   name: string;
-  role: "SUPER_ADMIN";
+  role: UserRole;
 }
 
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
@@ -38,7 +40,7 @@ export async function verifySessionToken(token: string | null | undefined): Prom
   if (!token) return null;
   const row = await findSessionWithUser(hashSessionToken(token)).catch(() => null);
   if (!row || row.expiresAt.getTime() <= Date.now() || !row.user.isActive) return null;
-  return { id: row.user.id, email: row.user.email, name: row.user.name, role: row.user.role };
+  return { id: row.user.id, email: row.user.email, name: row.user.name, role: row.user.role as UserRole };
 }
 
 /**
@@ -59,7 +61,7 @@ export async function loginWithPassword(
     logEvent("warn", "auth.local.failed", { outcome: "invalid" });
     return null;
   }
-  const sessionUser: SessionUser = { id: user.id, email: user.email, name: user.name, role: user.role };
+  const sessionUser: SessionUser = { id: user.id, email: user.email, name: user.name, role: user.role as UserRole };
   await recordAudit("auth.local.success", "success", user.id);
   logEvent("info", "auth.local.success", { userId: user.id });
   return sessionUser;
@@ -117,5 +119,5 @@ export async function acceptGoogleProfile(profile: GoogleProfile): Promise<Sessi
     await recordAudit("auth.google.denied", "inactive", user.id);
     throw new Error("Akun dinonaktifkan.");
   }
-  return { id: user.id, email: user.email, name: user.name, role: user.role };
+  return { id: user.id, email: user.email, name: user.name, role: user.role as UserRole };
 }
