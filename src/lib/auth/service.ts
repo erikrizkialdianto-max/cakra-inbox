@@ -2,8 +2,9 @@ import crypto from "node:crypto";
 import { getEnv } from "@/lib/env";
 import { recordAudit } from "@/lib/repositories/audit";
 import { createSession, deleteSession, findSessionWithUser } from "@/lib/repositories/sessions";
-import { createUser, findUserByEmail, findUserByGoogleSubject } from "@/lib/repositories/users";
+import { createLocalUser, createUser, findUserByEmail, findUserByGoogleSubject } from "@/lib/repositories/users";
 import { logEvent } from "@/lib/logging";
+import { dummyHash, hashPassword, verifyPassword } from "./passwords";
 
 export interface SessionUser {
   id: string;
@@ -38,6 +39,44 @@ export async function verifySessionToken(token: string | null | undefined): Prom
   const row = await findSessionWithUser(hashSessionToken(token)).catch(() => null);
   if (!row || row.expiresAt.getTime() <= Date.now() || !row.user.isActive) return null;
   return { id: row.user.id, email: row.user.email, name: row.user.name, role: row.user.role };
+}
+
+/**
+ * Login password lokal (pilot tanpa Google): verifikasi scrypt selalu
+ * dijalankan — termasuk user tak ditemukan — agar waktu respons tidak
+ * membocorkan email mana yang terdaftar.
+ */
+export async function loginWithPassword(
+  emailRaw: string,
+  password: string,
+): Promise<SessionUser | null> {
+  const email = (emailRaw || "").trim().toLowerCase();
+  const user = await findUserByEmail(email).catch(() => null);
+  const stored = user?.passwordHash ?? dummyHash();
+  const ok = verifyPassword(password || "", stored);
+  if (!user || !ok || !user.isActive) {
+    await recordAudit("auth.local.failed", "invalid", user?.id ?? null);
+    logEvent("warn", "auth.local.failed", { outcome: "invalid" });
+    return null;
+  }
+  const sessionUser: SessionUser = { id: user.id, email: user.email, name: user.name, role: user.role };
+  await recordAudit("auth.local.success", "success", user.id);
+  logEvent("info", "auth.local.success", { userId: user.id });
+  return sessionUser;
+}
+
+/** Buat Super Admin lokal pertama (dari env LOCAL_LOGIN_*), idempoten. */
+export async function seedLocalSuperAdmin(): Promise<"created" | "exists" | "skipped"> {
+  const email = (process.env.LOCAL_LOGIN_EMAIL || "").trim().toLowerCase();
+  const password = process.env.LOCAL_LOGIN_PASSWORD || "";
+  const name = (process.env.LOCAL_LOGIN_NAME || "Super Admin").trim();
+  if (!email || password.length < 12) return "skipped";
+  const existing = await findUserByEmail(email).catch(() => null);
+  if (existing) return "exists";
+  const created = await createLocalUser({ email, name, passwordHash: hashPassword(password) });
+  await recordAudit("auth.local.user_created", "success", created.id);
+  logEvent("info", "auth.local.user_created", { userId: created.id });
+  return "created";
 }
 
 export async function revokeSession(token: string | null | undefined, userId?: string | null): Promise<void> {

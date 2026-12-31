@@ -16,3 +16,11 @@ export function createUser(data: { email: string; name: string; googleSubject: s
 export function findUserById(id: string) {
   return getDb().user.findUnique({ where: { id } });
 }
+
+export function createLocalUser(data: { email: string; name: string; passwordHash: string }) {
+  return getDb().user.create({ data });
+}
+
+export function setPasswordHash(id: string, passwordHash: string) {
+  return getDb().user.update({ where: { id }, data: { passwordHash } });
+}
