@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BarChart3,
   Bell,
@@ -57,6 +57,29 @@ function initials(name: string): string {
 
 export default function CakraInboxPage() {
   const [conversations, setConversations] = useState<Conversation[]>(INITIAL_CONVERSATIONS);
+  const [live, setLive] = useState(false);
+  const liveRef = useRef(false);
+
+  const loadLive = useCallback(async () => {
+    try {
+      const res = await fetch("/api/inbox/conversations", { cache: "no-store" });
+      if (!res.ok) return;
+      const j = (await res.json()) as { conversations?: Conversation[] };
+      if (Array.isArray(j.conversations)) {
+        liveRef.current = true;
+        setLive(true);
+        setConversations(j.conversations);
+      }
+    } catch {
+      /* gateway belum terhubung — demo lokal tetap tampil */
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadLive();
+    const t = setInterval(() => void loadLive(), 5000);
+    return () => clearInterval(t);
+  }, [loadLive]);
   const [activeId, setActiveId] = useState(INITIAL_CONVERSATIONS[0].id);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
   const [query, setQuery] = useState("");
@@ -91,16 +114,40 @@ export default function CakraInboxPage() {
   const mutate = (id: string, fn: (c: Conversation) => Conversation) =>
     setConversations((prev) => prev.map((c) => (c.id === id ? fn(c) : c)));
 
-  const sendMessage = () => {
+  const sendingRef = useRef(false);
+  const sendMessage = async () => {
     const text = draft.trim();
-    if (!text || !active) return;
-    mutate(active.id, (c) => ({
+    if (!text || !active || sendingRef.current) return;
+    sendingRef.current = true;
+    const convId = active.id;
+    const prev = conversations;
+    mutate(convId, (c) => ({
       ...c,
       status: "human",
       unread: 0,
       messages: [...c.messages, { id: `m${Date.now()}`, role: "agent", text, time: "Sekarang" }],
     }));
     setDraft("");
+    if (liveRef.current) {
+      try {
+        const res = await fetch(`/api/inbox/conversations/${convId}/messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        });
+        const j = (await res.json().catch(() => null)) as { delivered?: boolean } | null;
+        if (!res.ok || !j?.delivered) {
+          setConversations(prev);
+          setDraft(text);
+        } else {
+          void loadLive();
+        }
+      } catch {
+        setConversations(prev);
+        setDraft(text);
+      }
+    }
+    sendingRef.current = false;
   };
 
   const setStatus = (status: ConvStatus) => {
@@ -165,7 +212,12 @@ export default function CakraInboxPage() {
               <ChevronDown className="size-4" />
             </button>
           </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">Prospek dari Meta Ads, TikTok &amp; website — satu tempat.</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Prospek dari Meta Ads, TikTok &amp; website — satu tempat.{" "}
+            <span className={live ? "font-semibold text-emerald-600" : "font-semibold text-amber-600"}>
+              {live ? "● Gateway WaPulse terhubung" : "● Mode demo lokal"}
+            </span>
+          </p>
           <div className="relative mt-3">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
             <input
