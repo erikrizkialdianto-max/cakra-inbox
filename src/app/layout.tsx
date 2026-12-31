@@ -1,0 +1,16 @@
+import type { Metadata } from "next";
+import "./globals.css";
+
+export const metadata: Metadata = {
+  title: "CakraInbox — Omnichannel Prospek PT Cakra Guna Karya Nusa",
+  description:
+    "Inbox omnichannel ringan ala respond.io untuk prospek agen/grosir: WhatsApp pre-filled dari Meta/TikTok, pelabelan Ref otomatis, bantuan AI OnPrem, routing sales area, dan follow-up.",
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="id">
+      <body>{children}</body>
+    </html>
+  );
+}

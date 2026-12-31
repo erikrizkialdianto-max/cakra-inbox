@@ -1,0 +1,43 @@
+export type SourceChannel = "IG" | "FB" | "TT" | "WEB" | "MANUAL";
+export type Category = "Daftar Agen" | "Grosir" | "SKT" | "SKM" | "SPM" | "LTLN" | "Info Produk" | "Lainnya";
+export type ConvStatus = "new" | "ai" | "human" | "followup" | "closed";
+export type Intent = "baru" | "siap_mitra" | "tanya_produk" | "followup" | "closed";
+
+export interface Message {
+  id: string;
+  role: "customer" | "agent" | "ai" | "system";
+  text: string;
+  time: string;
+}
+
+export interface Conversation {
+  id: string;
+  customer: string;
+  phone: string;
+  /** Kota/daerah terbaca dari pesan pre-filled, mis. "Malang". */
+  city: string;
+  source: SourceChannel;
+  category: Category;
+  status: ConvStatus;
+  intent: Intent;
+  assignee: string;
+  labels: string[];
+  unread: number;
+  lastAt: string;
+  messages: Message[];
+  csat?: 1 | 2 | 3 | 4 | 5;
+}
+
+export interface AutomationRule {
+  id: string;
+  name: string;
+  triggerLabel: string;
+  action: string;
+  enabled: boolean;
+}
+
+export interface SalesArea {
+  area: string;
+  supervisor: string;
+  coverage: string;
+}

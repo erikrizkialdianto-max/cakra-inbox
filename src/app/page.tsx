@@ -1,0 +1,512 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import {
+  BarChart3,
+  Bell,
+  Bot,
+  Check,
+  ChevronDown,
+  Clock3,
+  Inbox,
+  LayoutGrid,
+  MessageCircle,
+  Phone,
+  Search,
+  Send,
+  Settings,
+  Sparkles,
+  Star,
+  Users,
+} from "lucide-react";
+import { AUTOMATION_RULES, CANNED_RESPONSES, INITIAL_CONVERSATIONS, SALES_AREAS } from "@/lib/data";
+import type { AutomationRule, Conversation, ConvStatus, SourceChannel } from "@/lib/types";
+
+const SOURCE_META: Record<SourceChannel, { label: string; chip: string }> = {
+  IG: { label: "Instagram", chip: "bg-pink-100 text-pink-700" },
+  FB: { label: "Facebook", chip: "bg-blue-100 text-blue-700" },
+  TT: { label: "TikTok", chip: "bg-slate-900 text-white" },
+  WEB: { label: "Website", chip: "bg-emerald-100 text-emerald-700" },
+  MANUAL: { label: "Manual", chip: "bg-amber-100 text-amber-700" },
+};
+
+const STATUS_META: Record<ConvStatus, string> = {
+  new: "Baru",
+  ai: "AI menjawab",
+  human: "Ditangani agen",
+  followup: "Follow-up",
+  closed: "Selesai",
+};
+
+const FILTERS: Array<{ key: ConvStatus | "all"; label: string }> = [
+  { key: "all", label: "Semua" },
+  { key: "new", label: "Baru" },
+  { key: "ai", label: "AI" },
+  { key: "human", label: "Agen" },
+  { key: "followup", label: "Follow-up" },
+  { key: "closed", label: "Selesai" },
+];
+
+function initials(name: string): string {
+  return name
+    .split(" ")
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+export default function CakraInboxPage() {
+  const [conversations, setConversations] = useState<Conversation[]>(INITIAL_CONVERSATIONS);
+  const [activeId, setActiveId] = useState(INITIAL_CONVERSATIONS[0].id);
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
+  const [query, setQuery] = useState("");
+  const [draft, setDraft] = useState("");
+  const [rules, setRules] = useState<AutomationRule[]>(AUTOMATION_RULES);
+  const [rightTab, setRightTab] = useState<"customer" | "automations" | "areas">("customer");
+
+  const active = conversations.find((c) => c.id === activeId) ?? conversations[0];
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return conversations.filter((c) => {
+      if (filter !== "all" && c.status !== filter) return false;
+      if (!q) return true;
+      return `${c.customer} ${c.phone} ${c.city} ${c.category}`.toLowerCase().includes(q);
+    });
+  }, [conversations, filter, query]);
+
+  const stats = useMemo(() => {
+    const bySource = (["IG", "FB", "TT", "WEB"] as SourceChannel[]).map(
+      (s) => [s, conversations.filter((c) => c.source === s).length] as const,
+    );
+    return {
+      total: conversations.length,
+      unread: conversations.reduce((a, c) => a + c.unread, 0),
+      aiHandled: conversations.filter((c) => c.status === "ai").length,
+      followup: conversations.filter((c) => c.status === "followup").length,
+      bySource,
+    };
+  }, [conversations]);
+
+  const mutate = (id: string, fn: (c: Conversation) => Conversation) =>
+    setConversations((prev) => prev.map((c) => (c.id === id ? fn(c) : c)));
+
+  const sendMessage = () => {
+    const text = draft.trim();
+    if (!text || !active) return;
+    mutate(active.id, (c) => ({
+      ...c,
+      status: "human",
+      unread: 0,
+      messages: [...c.messages, { id: `m${Date.now()}`, role: "agent", text, time: "Sekarang" }],
+    }));
+    setDraft("");
+  };
+
+  const setStatus = (status: ConvStatus) => {
+    if (!active) return;
+    mutate(active.id, (c) => ({ ...c, status, unread: 0 }));
+  };
+
+  const assignArea = (area: string) => {
+    if (!active) return;
+    const found = SALES_AREAS.find((s) => s.area === area);
+    if (!found) return;
+    mutate(active.id, (c) => ({ ...c, assignee: found.supervisor, labels: [...new Set([...c.labels, "routing-area"])] }));
+  };
+
+  return (
+    <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-900">
+      {/* ── Kolom ikon kiri (ala respond.io) ─────────────────────────────── */}
+      <aside className="flex w-16 shrink-0 flex-col items-center gap-1 border-r border-slate-200 bg-white py-3">
+        <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-gradient-to-br from-brand-600 to-brand-800 font-black text-white shadow">
+          C
+        </div>
+        {[
+          { icon: Inbox, label: "Inbox", active: true },
+          { icon: MessageCircle, label: "Chat" },
+          { icon: Users, label: "Kontak" },
+          { icon: BarChart3, label: "Analitik" },
+          { icon: Bot, label: "AI Captain" },
+          { icon: Settings, label: "Setting" },
+        ].map(({ icon: Icon, label, active: isActive }) => (
+          <button
+            key={label}
+            title={label}
+            className={`relative flex size-11 items-center justify-center rounded-xl transition ${
+              isActive ? "bg-brand-600 text-white shadow" : "text-slate-500 hover:bg-slate-100"
+            }`}
+          >
+            <Icon className="size-5" />
+            {label === "Inbox" && stats.unread > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-rose-500 font-mono text-[9px] font-bold text-white">
+                {stats.unread}
+              </span>
+            )}
+          </button>
+        ))}
+        <div className="mt-auto flex flex-col items-center gap-3">
+          <button title="Notifikasi" className="relative flex size-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100">
+            <Bell className="size-5" />
+            {stats.followup > 0 && <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-rose-500" />}
+          </button>
+          <div className="flex size-9 items-center justify-center rounded-full bg-brand-700 text-xs font-bold text-white">ER</div>
+        </div>
+      </aside>
+
+      {/* ── Kolom daftar percakapan ──────────────────────────────────────── */}
+      <section className="flex w-[340px] shrink-0 flex-col border-r border-slate-200 bg-white">
+        <header className="border-b border-slate-100 px-4 pb-3 pt-4">
+          <div className="flex items-center justify-between">
+            <h1 className="text-base font-bold">
+              Inbox <span className="font-normal text-slate-400">· PT Cakra Guna Karya Nusa</span>
+            </h1>
+            <button className="rounded-full p-1 text-slate-400 hover:bg-slate-100">
+              <ChevronDown className="size-4" />
+            </button>
+          </div>
+          <p className="mt-0.5 text-xs text-muted-foreground">Prospek dari Meta Ads, TikTok &amp; website — satu tempat.</p>
+          <div className="relative mt-3">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Cari nama, kota, atau kategori…"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm outline-none focus:border-brand-400 focus:bg-white"
+            />
+          </div>
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {FILTERS.map((f) => (
+              <button
+                key={f.key}
+                onClick={() => setFilter(f.key)}
+                className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                  filter === f.key ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </header>
+
+        <div className="grid grid-cols-3 gap-2 border-b border-slate-100 px-4 py-3 text-center">
+          <div>
+            <p className="font-mono text-lg font-bold tabular-nums">{stats.total}</p>
+            <p className="text-[11px] text-slate-500">Percakapan</p>
+          </div>
+          <div>
+            <p className="font-mono text-lg font-bold tabular-nums text-brand-600">{stats.aiHandled}</p>
+            <p className="text-[11px] text-slate-500">Dijawab AI</p>
+          </div>
+          <div>
+            <p className="font-mono text-lg font-bold tabular-nums text-amber-600">{stats.followup}</p>
+            <p className="text-[11px] text-slate-500">Follow-up</p>
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {filtered.length === 0 && (
+            <p className="px-4 py-10 text-center text-sm text-slate-400">Tidak ada percakapan yang cocok.</p>
+          )}
+          {filtered.map((c) => (
+            <button
+              key={c.id}
+              onClick={() => {
+                setActiveId(c.id);
+                mutate(c.id, (x) => ({ ...x, unread: 0 }));
+              }}
+              className={`flex w-full gap-3 border-b border-slate-100 px-4 py-3 text-left transition hover:bg-slate-50 ${
+                c.id === activeId ? "bg-brand-50" : ""
+              }`}
+            >
+              <div className="relative shrink-0">
+                <div className="flex size-10 items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-brand-700 text-sm font-bold text-white">
+                  {initials(c.customer)}
+                </div>
+                {c.unread > 0 && (
+                  <span className="absolute -right-1 -top-1 flex size-4 items-center justify-center rounded-full bg-rose-500 font-mono text-[9px] font-bold text-white">
+                    {c.unread}
+                  </span>
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="truncate text-sm font-semibold">{c.customer}</p>
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400">{c.lastAt}</span>
+                </div>
+                <p className="truncate text-xs text-slate-500">
+                  {c.messages[c.messages.length - 1]?.text ?? "—"}
+                </p>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                  <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${SOURCE_META[c.source].chip}`}>
+                    {SOURCE_META[c.source].label}
+                  </span>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">{c.category}</span>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">{STATUS_META[c.status]}</span>
+                </div>
+              </div>
+            </button>
+          ))}
+        </div>
+
+        <footer className="border-t border-slate-100 px-4 py-2.5 text-[11px] text-slate-400">
+          Sumber: {stats.bySource.map(([s, n]) => `${SOURCE_META[s].label} ${n}`).join(" · ")}
+        </footer>
+      </section>
+
+      {/* ── Pane chat ─────────────────────────────────────────────────────── */}
+      <section className="flex min-w-0 flex-1 flex-col bg-slate-50">
+        {active ? (
+          <>
+            <header className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3">
+              <div>
+                <p className="text-sm font-bold">{active.customer}</p>
+                <p className="flex items-center gap-2 font-mono text-[11px] tabular-nums text-slate-500">
+                  <Phone className="size-3" /> {active.phone} · {active.city}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={active.status}
+                  onChange={(e) => setStatus(e.target.value as ConvStatus)}
+                  className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-brand-400"
+                  aria-label="Status percakapan"
+                >
+                  {(Object.keys(STATUS_META) as ConvStatus[]).map((s) => (
+                    <option key={s} value={s}>
+                      {STATUS_META[s]}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={() => setStatus("closed")}
+                  className="flex h-8 items-center gap-1.5 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white hover:bg-brand-700"
+                >
+                  <Check className="size-3.5" /> Selesai
+                </button>
+              </div>
+            </header>
+
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-5">
+              {active.messages.map((m) => (
+                <div key={m.id} className={`flex ${m.role === "customer" ? "justify-start" : "justify-end"}`}>
+                  <div
+                    className={`max-w-[70%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-sm ${
+                      m.role === "customer"
+                        ? "rounded-bl-md bg-white"
+                        : m.role === "ai"
+                          ? "rounded-br-md bg-brand-600 text-white"
+                          : m.role === "system"
+                            ? "bg-amber-50 text-amber-800"
+                            : "rounded-br-md bg-emerald-600 text-white"
+                    }`}
+                  >
+                    {m.role === "ai" && (
+                      <span className="mb-1 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide opacity-80">
+                        <Bot className="size-3" /> Captain AI (OnPrem)
+                      </span>
+                    )}
+                    <p>{m.text}</p>
+                    <p className={`mt-1 text-right font-mono text-[10px] tabular-nums ${m.role === "customer" || m.role === "system" ? "text-slate-400" : "text-white/70"}`}>
+                      {m.time}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="border-t border-slate-200 bg-white px-5 py-3">
+              <div className="mb-2 flex flex-wrap gap-1.5">
+                {CANNED_RESPONSES.map((c) => (
+                  <button
+                    key={c.trigger}
+                    onClick={() => setDraft(c.text)}
+                    className="rounded-full bg-brand-50 px-2.5 py-1 font-mono text-[11px] font-semibold text-brand-700 hover:bg-brand-100"
+                  >
+                    {c.trigger}
+                  </button>
+                ))}
+                <span className="flex items-center gap-1 text-[11px] text-slate-400">
+                  <Sparkles className="size-3" /> Captain menyusun draf dari dokumen OnPrem
+                </span>
+              </div>
+              <div className="flex items-end gap-2">
+                <textarea
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      sendMessage();
+                    }
+                  }}
+                  rows={2}
+                  placeholder="Balas sebagai agen… (Enter untuk kirim)"
+                  className="min-h-10 flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-brand-400 focus:bg-white"
+                />
+                <button
+                  onClick={sendMessage}
+                  disabled={!draft.trim()}
+                  className="flex size-10 items-center justify-center rounded-xl bg-brand-600 text-white shadow transition hover:bg-brand-700 disabled:opacity-40"
+                  aria-label="Kirim"
+                >
+                  <Send className="size-4" />
+                </button>
+              </div>
+            </div>
+          </>
+        ) : (
+          <p className="px-6 py-16 text-center text-sm text-slate-400">Pilih percakapan untuk mulai.</p>
+        )}
+      </section>
+
+      {/* ── Panel kanan: customer / automasi / area ──────────────────────── */}
+      <aside className="hidden w-[320px] shrink-0 flex-col border-l border-slate-200 bg-white xl:flex">
+        <div className="flex border-b border-slate-100">
+          {(
+            [
+              ["customer", "Customer"],
+              ["automations", "Automasi"],
+              ["areas", "Wilayah"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              onClick={() => setRightTab(key)}
+              className={`flex-1 border-b-2 px-2 py-2.5 text-xs font-semibold transition ${
+                rightTab === key ? "border-brand-600 text-brand-700" : "border-transparent text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          {rightTab === "customer" && active && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="flex size-12 items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-brand-700 font-bold text-white">
+                  {initials(active.customer)}
+                </div>
+                <div>
+                  <p className="font-bold">{active.customer}</p>
+                  <p className="font-mono text-[11px] tabular-nums text-slate-500">
+                    {active.phone} · {active.city}
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Label</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {active.labels.map((l) => (
+                    <span key={l} className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">
+                      {l}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5 text-sm">
+                <p className="flex justify-between">
+                  <span className="text-slate-500">Sumber</span>
+                  <b>{SOURCE_META[active.source].label}</b>
+                </p>
+                <p className="flex justify-between">
+                  <span className="text-slate-500">Kategori</span>
+                  <b>{active.category}</b>
+                </p>
+                <p className="flex justify-between">
+                  <span className="text-slate-500">Intent</span>
+                  <b>{active.intent.replaceAll("_", " ")}</b>
+                </p>
+                <p className="flex justify-between gap-2 text-right">
+                  <span className="shrink-0 text-slate-500">Penanggung jawab</span>
+                  <b className="text-brand-700">{active.assignee}</b>
+                </p>
+              </div>
+
+              <div>
+                <p className="mb-1.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  <Star className="size-3.5" /> Kepuasan (CSAT)
+                </p>
+                <div className="flex gap-1">
+                  {[1, 2, 3, 4, 5].map((v) => (
+                    <button
+                      key={v}
+                      onClick={() => mutate(active.id, (c) => ({ ...c, csat: v as 1 | 2 | 3 | 4 | 5 }))}
+                      className={`flex size-8 items-center justify-center rounded-lg border text-sm transition ${
+                        active.csat === v
+                          ? "border-brand-600 bg-brand-600 text-white"
+                          : "border-slate-200 text-slate-500 hover:border-brand-300 hover:text-brand-600"
+                      }`}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-500">
+                <p className="mb-1 flex items-center gap-1 font-semibold text-slate-600">
+                  <Clock3 className="size-3.5" /> Konteks pipeline
+                </p>
+                Tahap 1 Sumber Prospek → Tahap 2 Koneksi &amp; Tunnel → <b className="text-brand-700">Tahap 3 Chatwoot Lokal</b> → Tahap 4
+                Sales Area &amp; Follow-up.
+              </div>
+            </div>
+          )}
+
+          {rightTab === "automations" && (
+            <div className="space-y-2">
+              <p className="text-xs text-slate-500">
+                Aturan otomatis Tahap 3 flowchart — nyala/mati per aturan, tanpa perlu deploy ulang.
+              </p>
+              {rules.map((r) => (
+                <div key={r.id} className="rounded-xl border border-slate-200 p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-sm font-semibold">{r.name}</p>
+                    <button
+                      onClick={() => setRules((prev) => prev.map((x) => (x.id === r.id ? { ...x, enabled: !x.enabled } : x)))}
+                      className={`relative h-5 w-9 shrink-0 rounded-full transition ${r.enabled ? "bg-brand-600" : "bg-slate-300"}`}
+                      aria-label={`Aturan ${r.name}`}
+                    >
+                      <span className={`absolute top-0.5 size-4 rounded-full bg-white shadow transition-all ${r.enabled ? "left-[18px]" : "left-0.5"}`} />
+                    </button>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    <b className="text-slate-600">Ketika:</b> {r.triggerLabel}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    <b className="text-slate-600">Maka:</b> {r.action}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {rightTab === "areas" && (
+            <div className="space-y-2">
+              <p className="text-xs text-slate-500">Routing otomatis sales area — klik area untuk menugaskan percakapan aktif.</p>
+              {SALES_AREAS.map((s) => (
+                <button
+                  key={s.area}
+                  onClick={() => assignArea(s.area)}
+                  className="w-full rounded-xl border border-slate-200 p-3 text-left transition hover:border-brand-300 hover:bg-brand-50"
+                >
+                  <p className="flex items-center gap-1.5 text-sm font-semibold">
+                    <LayoutGrid className="size-3.5 text-brand-600" /> {s.area}
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-600">{s.supervisor}</p>
+                  <p className="text-[11px] text-slate-400">{s.coverage}</p>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}
