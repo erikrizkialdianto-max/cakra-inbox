@@ -1,6 +1,6 @@
 export type SourceChannel = "IG" | "FB" | "TT" | "WEB" | "MANUAL";
 export type Category = "Daftar Agen" | "Grosir" | "SKT" | "SKM" | "SPM" | "LTLN" | "Info Produk" | "Lainnya";
-export type ConvStatus = "new" | "ai" | "human" | "followup" | "closed";
+export type ConvStatus = "new" | "ai" | "ai-review" | "human" | "followup" | "closed";
 export type Intent = "baru" | "siap_mitra" | "tanya_produk" | "followup" | "closed";
 
 export interface Message {
@@ -25,6 +25,8 @@ export interface Conversation {
   unread: number;
   lastAt: string;
   messages: Message[];
+  /** Draf balasan AI yang menunggu persetujuan manusia sebelum dikirim. */
+  pendingAiDraft?: { text: string; citations: number; confidence: number; createdAt: string };
   csat?: 1 | 2 | 3 | 4 | 5;
 }
 

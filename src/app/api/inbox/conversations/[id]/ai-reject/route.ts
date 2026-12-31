@@ -1,0 +1,17 @@
+import { NextResponse } from "next/server";
+import { isApiUser, requireApiUser } from "@/lib/auth/guard";
+import { clearPendingAiDraft, getConversation } from "@/lib/store";
+
+/** POST tolak draf AI: hapus draf, percakapan kembali ke agen manusia. */
+export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const auth = await requireApiUser();
+  if (!isApiUser(auth)) return auth;
+
+  const { id } = await params;
+  const conv = getConversation(id);
+  if (!conv?.pendingAiDraft) {
+    return NextResponse.json({ ok: false, error: "Tidak ada draf AI yang menunggu persetujuan" }, { status: 404 });
+  }
+  clearPendingAiDraft(id);
+  return NextResponse.json({ ok: true, conversation: getConversation(id) });
+}

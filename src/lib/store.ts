@@ -127,13 +127,37 @@ export function getConversation(id: string): Conversation | null {
   return load().conversations.find((c) => c.id === id) ?? null;
 }
 
-export function appendAgentMessage(id: string, text: string): Conversation | null {
+/** Simpan draf AI yang menunggu persetujuan (tidak dikirim ke WhatsApp). */
+export function setPendingAiDraft(
+  id: string,
+  draft: { text: string; citations: number; confidence: number; createdAt: string },
+): Conversation | null {
+  const store = load();
+  const conv = store.conversations.find((c) => c.id === id);
+  if (!conv) return null;
+  conv.pendingAiDraft = draft;
+  conv.status = "ai-review";
+  save(store);
+  return conv;
+}
+
+/** Hapus draf pending (setelah dikirim atau ditolak). */
+export function clearPendingAiDraft(id: string): void {
+  const store = load();
+  const conv = store.conversations.find((c) => c.id === id);
+  if (!conv?.pendingAiDraft) return;
+  delete conv.pendingAiDraft;
+  if (conv.status === "ai-review") conv.status = "human";
+  save(store);
+}
+
+export function appendAgentMessage(id: string, text: string, role: "agent" | "ai" = "agent"): Conversation | null {
   const store = load();
   const conv = store.conversations.find((c) => c.id === id);
   if (!conv) return null;
   conv.messages.push({
     id: `local-${Date.now()}`,
-    role: "agent",
+    role,
     text,
     time: new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }),
   });

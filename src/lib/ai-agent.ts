@@ -1,9 +1,10 @@
-import { appendAgentMessage, getConversation } from "./store";
+import { getConversation, setPendingAiDraft } from "./store";
 
 /**
- * Agen AI CakraInbox: menjawab prospek dari OnPrem AI (dokumen bersitasi).
- * Hanya jawaban dengan sitasi yang dikirim otomatis; selebihnya diserahkan
- * ke agen manusia (status percakapan berubah, tanpa pesan keluar).
+ * Agen AI CakraInbox: menyusun draf balasan dari OnPrem AI (dokumen
+ * bersitasi). Draf TIDAK pernah dikirim langsung — ia menunggu persetujuan
+ * manusia di inbox (status ai-review) dan baru terkirim setelah agen
+ * menekan Setujui & Kirim.
  */
 export interface AiAskResult {
   answer: string;
@@ -61,25 +62,23 @@ export async function askOnprem(question: string): Promise<AiAskResult> {
   };
 }
 
-export interface AiReplyOutcome {
-  replied: boolean;
+export interface AiDraftOutcome {
+  drafted: boolean;
   reason: string;
   answer?: string;
 }
 
 /**
- * Jalankan agen untuk satu pesan pelanggan: bangun pertanyaan dengan
- * konteks (sumber/kota/kategori), tanya OnPrem, lalu:
- * - punya sitasi & yakin  → kirim via WhatsApp (callback pengirim)
- * - selain itu             → serahkan ke manusia (tanpa pesan keluar)
+ * Susun draf balasan untuk satu pesan pelanggan dan simpan sebagai
+ * pendingAiDraft (status ai-review). Tidak ada pengiriman ke WhatsApp
+ * pada jalur ini sama sekali.
  */
-export async function runAiAgentForMessage(
+export async function draftAiReplyForMessage(
   conversationId: string,
   customerText: string,
-  send: (phone: string, text: string) => Promise<boolean>,
-): Promise<AiReplyOutcome> {
+): Promise<AiDraftOutcome> {
   const conv = getConversation(conversationId);
-  if (!conv) return { replied: false, reason: "conversation-not-found" };
+  if (!conv) return { drafted: false, reason: "conversation-not-found" };
 
   const context =
     `Konteks percakapan (PT Cakra Guna Karya Nusa): sumber=${conv.source}, kota=${conv.city || "-"}, ` +
@@ -90,23 +89,23 @@ export async function runAiAgentForMessage(
     result = await askOnprem(context);
   } catch (e) {
     console.warn("[ai-agent] OnPrem tidak terjangkau:", e instanceof Error ? e.message : e);
-    return { replied: false, reason: "onprem-unavailable" };
+    return { drafted: false, reason: "onprem-unavailable" };
   }
 
   const confident = result.citations.length > 0 && result.confidence >= 0.05 && !result.refused;
   if (!confident || !result.answer) {
-    console.log(`[ai-agent] diserahkan ke manusia (${conversationId}): skor=${result.confidence}`);
-    return { replied: false, reason: "not-confident" };
+    console.log(`[ai-agent] tanpa draf, serahkan ke manusia (${conversationId}): skor=${result.confidence}`);
+    return { drafted: false, reason: "not-confident" };
   }
 
-  const delivered = await send(conv.phone, result.answer);
-  if (!delivered) return { replied: false, reason: "send-failed", answer: result.answer };
-
-  appendAgentMessage(conversationId, result.answer);
-  // appendAgentMessage menandai role agent; koreksi penanda AI di store:
-  const stored = getConversation(conversationId);
-  const last = stored?.messages[stored.messages.length - 1];
-  if (last) last.role = "ai";
-  console.log(`[ai-agent] balasan AI terkirim ke ${conv.phone} (${result.citations.length} sitasi)`);
-  return { replied: true, reason: "answered", answer: result.answer };
+  setPendingAiDraft(conversationId, {
+    text: result.answer,
+    citations: result.citations.length,
+    confidence: result.confidence,
+    createdAt: new Date().toISOString(),
+  });
+  console.log(
+    `[ai-agent] draf menunggu persetujuan (${conversationId}, ${result.citations.length} sitasi, skor=${result.confidence})`,
+  );
+  return { drafted: true, reason: "drafted", answer: result.answer };
 }

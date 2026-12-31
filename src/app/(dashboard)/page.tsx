@@ -36,6 +36,7 @@ const SOURCE_META: Record<SourceChannel, { label: string; chip: string }> = {
 const STATUS_META: Record<ConvStatus, string> = {
   new: "Baru",
   ai: "AI menjawab",
+  "ai-review": "Menunggu persetujuan AI",
   human: "Ditangani agen",
   followup: "Follow-up",
   closed: "Selesai",
@@ -45,6 +46,7 @@ const FILTERS: Array<{ key: ConvStatus | "all"; label: string }> = [
   { key: "all", label: "Semua" },
   { key: "new", label: "Baru" },
   { key: "ai", label: "AI" },
+  { key: "ai-review", label: "Persetujuan AI" },
   { key: "human", label: "Agen" },
   { key: "followup", label: "Follow-up" },
   { key: "closed", label: "Selesai" },
@@ -89,7 +91,8 @@ export default function CakraInboxPage() {
   const [draft, setDraft] = useState("");
   const [rules, setRules] = useState<AutomationRule[]>(AUTOMATION_RULES);
   const [rightTab, setRightTab] = useState<"customer" | "automations" | "areas">("customer");
-  const [mainView, setMainView] = useState<"inbox" | "analytics" | "settings">("inbox");
+  const [mainView, setMainView] = useState<"inbox" | "contacts" | "analytics" | "ai" | "settings">("inbox");
+  const [contactQuery, setContactQuery] = useState("");
   const [wa, setWa] = useState<{ state: string; qrDataUrl: string | null; phone: string | null }>({
     state: "offline",
     qrDataUrl: null,
@@ -219,9 +222,9 @@ export default function CakraInboxPage() {
         {[
           { icon: Inbox, label: "Inbox", view: "inbox" as const, active: mainView === "inbox" },
           { icon: MessageCircle, label: "Chat", view: "inbox" as const, active: false },
-          { icon: Users, label: "Kontak", view: "inbox" as const, active: false },
+          { icon: Users, label: "Kontak", view: "contacts" as const, active: mainView === "contacts" },
           { icon: BarChart3, label: "Analitik", view: "analytics" as const, active: mainView === "analytics" },
-          { icon: Bot, label: "AI Captain", view: "inbox" as const, active: false },
+          { icon: Bot, label: "AI Captain", view: "ai" as const, active: mainView === "ai" },
           { icon: Settings, label: "Setting", view: "settings" as const, active: mainView === "settings" },
         ].map(({ icon: Icon, label, view, active: isActive }) => (
           <button
@@ -265,7 +268,94 @@ export default function CakraInboxPage() {
       {/* ── Tampilan lain (Analitik / Setting) ───────────────────────────── */}
       {mainView !== "inbox" && (
         <section className="min-w-0 flex-1 overflow-y-auto bg-white px-6 py-6">
-          {mainView === "analytics" ? (
+          {mainView === "contacts" ? (
+            <div className="mx-auto max-w-4xl">
+              <h2 className="flex items-center gap-2 text-lg font-bold">
+                <Users className="size-5 text-brand-600" /> Kontak Prospek
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Satu baris per nomor pelanggan — klik “Buka” untuk membuka percakapannya di Inbox.
+              </p>
+              <div className="relative mt-4 max-w-md">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={contactQuery}
+                  onChange={(e) => setContactQuery(e.target.value)}
+                  placeholder="Cari nama, nomor, atau kota…"
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm outline-none focus:border-brand-400"
+                />
+              </div>
+              <div className="mt-4 space-y-2">
+                {conversations
+                  .filter((c) => {
+                    const q = contactQuery.trim().toLowerCase();
+                    return !q || `${c.customer} ${c.phone} ${c.city}`.toLowerCase().includes(q);
+                  })
+                  .map((c) => (
+                    <div key={c.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 px-4 py-3">
+                      <div className="flex size-10 items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-brand-700 text-sm font-bold text-white">
+                        {initials(c.customer)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold">{c.customer}</p>
+                        <p className="font-mono text-[11px] tabular-nums text-slate-500">
+                          {c.phone} · {c.city || "kota belum terbaca"} · {SOURCE_META[c.source].label}
+                        </p>
+                      </div>
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">{c.category}</span>
+                      <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">{STATUS_META[c.status]}</span>
+                      <button
+                        onClick={() => {
+                          setActiveId(c.id);
+                          setMainView("inbox");
+                        }}
+                        className="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+                      >
+                        Buka
+                      </button>
+                    </div>
+                  ))}
+                {conversations.length === 0 && (
+                  <p className="rounded-xl border border-dashed p-8 text-center text-sm text-slate-400">Belum ada kontak prospek.</p>
+                )}
+              </div>
+            </div>
+          ) : mainView === "ai" ? (
+            <div className="mx-auto max-w-3xl space-y-4">
+              <h2 className="flex items-center gap-2 text-lg font-bold">
+                <Bot className="size-5 text-brand-600" /> AI Captain — OnPrem
+              </h2>
+              <p className="text-sm text-slate-500">
+                Agen AI menjawab prospek dari dokumen OnPrem yang bersitasi. Hanya jawaban yang cukup relevan yang
+                dikirim otomatis; selebihnya diserahkan ke agen manusia.
+              </p>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <p className="font-mono text-2xl font-bold tabular-nums">{stats.aiHandled}</p>
+                  <p className="mt-1 text-xs text-slate-500">Percakapan ditangani AI</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <p className="font-mono text-2xl font-bold tabular-nums">{conversations.reduce((a, c) => a + c.messages.filter((m) => m.role === "ai").length, 0)}</p>
+                  <p className="mt-1 text-xs text-slate-500">Balasan AI terkirim</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 p-4">
+                  <p className="font-mono text-2xl font-bold tabular-nums">{conversations.filter((c) => c.status === "followup").length}</p>
+                  <p className="mt-1 text-xs text-slate-500">Menunggu tindak lanjut manusia</p>
+                </div>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-5 text-sm text-slate-600">
+                <p className="font-semibold text-slate-800">Cara kerjanya</p>
+                <ol className="mt-2 list-decimal space-y-1.5 pl-5 leading-relaxed">
+                  <li>Pesan pelanggan diterima soket CakraInbox dan diklasifikasikan (Ref, kota, kategori).</li>
+                  <li>OnPrem AI menjawab dari dokumen syarat/katalog dengan sitasi dan skor relevansi.</li>
+                  <li>Balasan yang bersitasi dan yakin dikirim ke WhatsApp; yang tidak yakin diserahkan ke agen.</li>
+                </ol>
+                <p className="mt-3 text-xs text-slate-400">
+                  Aktif/nonaktif agen diatur dari env server `AI_AGENT_ENABLED` — aktivasi membutuhkan restart CakraInbox.
+                </p>
+              </div>
+            </div>
+          ) : mainView === "analytics" ? (
             <div className="mx-auto max-w-3xl">
               <h2 className="flex items-center gap-2 text-lg font-bold">
                 <TrendingUp className="size-5 text-brand-600" /> Analitik Sumber Prospek
@@ -527,6 +617,50 @@ export default function CakraInboxPage() {
                 </div>
               ))}
             </div>
+
+            {active.pendingAiDraft && (
+              <div className="border-t border-brand-200 bg-brand-50 px-5 py-3">
+                <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-brand-800">
+                  <Bot className="size-3.5" /> Draf AI menunggu persetujuan — belum terkirim
+                  <span className="font-mono font-normal tabular-nums text-brand-500">
+                    · {active.pendingAiDraft.citations} sitasi · skor {active.pendingAiDraft.confidence.toFixed(2)}
+                  </span>
+                </p>
+                <p className="mb-2 whitespace-pre-wrap rounded-lg border border-brand-200 bg-white px-3 py-2 text-sm text-slate-700">
+                  {active.pendingAiDraft.text}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={async () => {
+                      const res = await fetch(`/api/inbox/conversations/${active.id}/ai-approve`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ text: draft.trim() || active.pendingAiDraft?.text }),
+                      }).catch(() => null);
+                      if (res?.ok) {
+                        setDraft("");
+                        void loadLive();
+                      }
+                    }}
+                    className="flex h-8 items-center gap-1.5 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white hover:bg-brand-700"
+                  >
+                    <Check className="size-3.5" /> Setujui &amp; Kirim
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await fetch(`/api/inbox/conversations/${active.id}/ai-reject`, { method: "POST" }).catch(() => null);
+                      void loadLive();
+                    }}
+                    className="h-8 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                  >
+                    Tolak draf
+                  </button>
+                  <span className="flex items-center text-[11px] text-brand-600">
+                    Isi kotak balasan untuk mengedit draf sebelum menyetujui.
+                  </span>
+                </div>
+              </div>
+            )}
 
             <div className="border-t border-slate-200 bg-white px-5 py-3">
               <div className="mb-2 flex flex-wrap gap-1.5">

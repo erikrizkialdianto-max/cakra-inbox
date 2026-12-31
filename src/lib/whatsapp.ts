@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import QRCode from "qrcode";
 import { ingestEvent } from "./store";
-import { runAiAgentForMessage } from "./ai-agent";
+import { draftAiReplyForMessage } from "./ai-agent";
 
 /**
  * Soket WhatsApp milik CakraInbox sendiri (Baileys): QR pairing tampil di
@@ -194,17 +194,12 @@ export async function ensureWaStarted(): Promise<void> {
           timestamp: new Date((msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000).toISOString(),
           fromMe: Boolean(msg.key.fromMe),
         });
-        // Agen AI: hanya pesan pelanggan, hanya bila AI aktif (env). Berjalan
-        // di latar — ingestion tidak menunggu jawaban model.
+        // Agen AI: hanya menyusun DRAF untuk persetujuan manusia — tidak
+        // pernah mengirim langsung. Berjalan di latar bila AI aktif.
         if (conv && !msg.key.fromMe && process.env.AI_AGENT_ENABLED === "1") {
-          void runAiAgentForMessage(conv.id, content, async (p, t) => {
-            try {
-              await sendWhatsAppText(p, t);
-              return true;
-            } catch {
-              return false;
-            }
-          }).catch((e) => console.warn("[ai-agent] gagal:", e instanceof Error ? e.message : e));
+          void draftAiReplyForMessage(conv.id, content).catch((e: unknown) =>
+            console.warn("[ai-agent] gagal:", e instanceof Error ? e.message : e),
+          );
         }
       }
     });
