@@ -241,6 +241,16 @@ export default function CakraInboxPage() {
           </button>
         ))}
         <div className="mt-auto flex flex-col items-center gap-3">
+          <button
+            title="Keluar"
+            onClick={async () => {
+              await fetch("/api/auth/logout", { method: "POST" }).catch(() => null);
+              window.location.href = "/login";
+            }}
+            className="flex size-11 items-center justify-center rounded-xl text-slate-500 transition hover:bg-rose-50 hover:text-rose-600"
+          >
+            <LogOut className="size-5" />
+          </button>
           <button title="Notifikasi" className="relative flex size-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100">
             <Bell className="size-5" />
             {stats.followup > 0 && <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-rose-500" />}
