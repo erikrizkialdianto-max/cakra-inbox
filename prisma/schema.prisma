@@ -86,6 +86,9 @@ model Message {
   role           String
   text           String
   deliveryStatus String   @default("masuk")
+  mediaType      String?
+  mediaUrl       String?
+  mediaName      String?
   time           String   @default("")
   at             DateTime?
   createdAt      DateTime @default(now())

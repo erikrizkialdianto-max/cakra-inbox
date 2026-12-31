@@ -19,6 +19,7 @@ export interface IncomingEvent {
   text: string;
   timestamp: string;
   fromMe: boolean;
+  media?: { mediaType: "image" | "document" | "audio"; mediaUrl: string; mediaName?: string };
 }
 
 const fmtTime = (iso: string): string =>
@@ -34,6 +35,9 @@ function toConversation(row: ConvRow): Conversation {
       role: m.role as Message["role"],
       text: m.text,
       deliveryStatus: m.deliveryStatus as DeliveryStatus,
+      mediaType: (m.mediaType as Message["mediaType"]) ?? undefined,
+      mediaUrl: m.mediaUrl ?? undefined,
+      mediaName: m.mediaName ?? undefined,
       time: m.time,
       at: m.at ? m.at.toISOString() : undefined,
     }));
@@ -107,6 +111,9 @@ export async function ingestEvent(evt: IncomingEvent): Promise<Conversation | nu
               role: "customer",
               text: evt.text,
               deliveryStatus: "masuk",
+              mediaType: evt.media?.mediaType,
+              mediaUrl: evt.media?.mediaUrl,
+              mediaName: evt.media?.mediaName,
               time,
               at,
             },
@@ -146,6 +153,9 @@ export async function ingestEvent(evt: IncomingEvent): Promise<Conversation | nu
           role: evt.fromMe ? "agent" : "customer",
           text: evt.text,
           deliveryStatus: evt.fromMe ? "terkirim" : "masuk",
+          mediaType: evt.media?.mediaType,
+          mediaUrl: evt.media?.mediaUrl,
+          mediaName: evt.media?.mediaName,
           time,
           at,
         },
@@ -214,6 +224,7 @@ export async function appendAgentMessage(
   text: string,
   role: "agent" | "ai" = "agent",
   deliveryStatus: DeliveryStatus = "terkirim",
+  media?: { mediaType: "image" | "document" | "audio"; mediaUrl: string; mediaName?: string },
 ): Promise<Conversation | null> {
   const db = getDb();
   const conv = await getConversation(id);
@@ -238,6 +249,9 @@ export async function appendAgentMessage(
         role,
         text,
         deliveryStatus,
+        mediaType: media?.mediaType,
+        mediaUrl: media?.mediaUrl,
+        mediaName: media?.mediaName,
         time,
         at: now,
       },

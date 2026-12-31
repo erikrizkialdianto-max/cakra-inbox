@@ -11,6 +11,10 @@ export interface Message {
   text: string;
   /** Status kirim untuk pesan keluar; pesan masuk = "masuk". */
   deliveryStatus?: DeliveryStatus;
+  /** Media lampiran (gambar/dokumen/audio), bila ada. */
+  mediaType?: "image" | "document" | "audio";
+  mediaUrl?: string;
+  mediaName?: string;
   /** Jam tampil (lama, dipertahankan untuk kompatibilitas). */
   time: string;
   /** Timestamp ISO asli pesan — dasar follow-up & laporan per periode. */

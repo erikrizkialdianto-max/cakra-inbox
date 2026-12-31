@@ -12,6 +12,7 @@ import {
   LayoutGrid,
   LogOut,
   MessageCircle,
+  Paperclip,
   Phone,
   QrCode,
   Search,
@@ -764,6 +765,23 @@ export default function CakraInboxPage() {
                         <Bot className="size-3" /> Captain AI (OnPrem)
                       </span>
                     )}
+                    {m.mediaUrl && m.mediaType === "image" && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={m.mediaUrl} alt={m.mediaName || "Gambar"} className="mb-1.5 max-h-64 w-auto rounded-lg" />
+                    )}
+                    {m.mediaUrl && m.mediaType === "audio" && (
+                      <audio controls src={m.mediaUrl} className="mb-1.5 w-56" />
+                    )}
+                    {m.mediaUrl && m.mediaType === "document" && (
+                      <a
+                        href={m.mediaUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mb-1.5 flex items-center gap-1.5 font-semibold underline"
+                      >
+                        {m.mediaName || "Dokumen"}
+                      </a>
+                    )}
                     <p>{m.text}</p>
                     <p className={`mt-1 flex items-center justify-end gap-2 font-mono text-[10px] tabular-nums ${m.role === "customer" || m.role === "system" ? "text-slate-400" : "text-white/70"}`}>
                       {m.role === "agent" || m.role === "ai" ? (
@@ -853,6 +871,34 @@ export default function CakraInboxPage() {
                 </span>
               </div>
               <div className="flex items-end gap-2">
+                <input
+                  id="lampiran-berkas"
+                  type="file"
+                  accept="image/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.txt"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const berkas = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!berkas || !active) return;
+                    if (berkas.size > 10 * 1024 * 1024) return;
+                    const form = new FormData();
+                    form.append("file", berkas);
+                    form.append("caption", draft.trim());
+                    const res = await fetch(`/api/inbox/conversations/${active.id}/media`, {
+                      method: "POST",
+                      body: form,
+                    }).catch(() => null);
+                    if (res?.ok) setDraft("");
+                    void loadLive();
+                  }}
+                />
+                <label
+                  htmlFor="lampiran-berkas"
+                  title="Lampirkan berkas (maks 10 MB)"
+                  className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-slate-200 text-slate-500 transition hover:bg-slate-50"
+                >
+                  <Paperclip className="size-4" />
+                </label>
                 <textarea
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
