@@ -73,10 +73,19 @@ export interface AiDraftOutcome {
   answer?: string;
 }
 
+const POLA_HANDOVER =
+  /\b(komplain|keluhan|refund|retur barang|bayar sekarang|pembayaran|transfer|bicara dengan (petugas|orang|admin)|minta (petugas|orang)|operator|manusia|daftar (sekarang|langsung)|siap (daftar|jadi agen)|tawar|nego|diskon besar)\b/i;
+
+/** Kasus yang wajib diserahkan ke petugas — tidak boleh dibalas otomatis. */
+export function perluHandover(customerText: string, intent?: string): boolean {
+  return intent === "siap_mitra" || POLA_HANDOVER.test(customerText);
+}
+
 /**
  * Susun draf balasan untuk satu pesan pelanggan dan simpan sebagai
- * pendingAiDraft (status ai-review). Tidak ada pengiriman ke WhatsApp
- * pada jalur ini sama sekali.
+ * pendingAiDraft (status ai-review). Mode percakapan "mati" tidak membuat
+ * draf sama sekali. Pengiriman otomatis (mode "otomatis", bukan handover)
+ * dilakukan pemanggil (whatsapp.ts) — fungsi ini sendiri tidak mengirim.
  */
 export async function draftAiReplyForMessage(
   conversationId: string,
@@ -84,6 +93,7 @@ export async function draftAiReplyForMessage(
 ): Promise<AiDraftOutcome> {
   const conv = await getConversation(conversationId);
   if (!conv) return { drafted: false, reason: "conversation-not-found" };
+  if (conv.aiMode === "mati") return { drafted: false, reason: "ai-mode-off" };
 
   const context =
     `Konteks percakapan (PT Cakra Guna Karya Nusa): sumber=${conv.source}, kota=${conv.city || "-"}, ` +

@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { getDb } from "./db";
 import { classifyIncoming } from "./classify";
 import { AUTOMATION_RULES, CANNED_RESPONSES, SALES_AREAS } from "./data";
-import type { AutomationRule, Conversation, ConvStatus, DeliveryStatus, Message } from "./types";
+import type { AiMode, AutomationRule, Conversation, ConvStatus, DeliveryStatus, Message } from "./types";
 
 /**
  * Store percakapan di PostgreSQL (Prisma) — Fase 3. Sebelumnya berkas JSON
@@ -52,6 +52,7 @@ function toConversation(row: ConvRow): Conversation {
     intent: row.intent as Conversation["intent"],
     assignee: row.assignee,
     assigneeId: row.assigneeId,
+    aiMode: (row.aiMode as AiMode) ?? "draf",
     notes: [...row.notes]
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
       .map((n) => ({ id: n.id, authorName: n.authorName, text: n.text, createdAt: n.createdAt.toISOString() })),
@@ -310,6 +311,7 @@ export interface ConversationPatch {
   status?: ConvStatus;
   assignee?: string;
   assigneeId?: string | null;
+  aiMode?: AiMode;
   labels?: string[];
   csat?: 1 | 2 | 3 | 4 | 5;
   unread?: number;
@@ -325,6 +327,7 @@ export async function updateConversation(id: string, patch: ConversationPatch): 
         ...(patch.status ? { status: patch.status } : {}),
         ...(patch.assignee !== undefined ? { assignee: patch.assignee } : {}),
         ...(patch.assigneeId !== undefined ? { assigneeId: patch.assigneeId } : {}),
+        ...(patch.aiMode !== undefined ? { aiMode: patch.aiMode } : {}),
         ...(patch.labels ? { labels: [...new Set(patch.labels)] } : {}),
         ...(patch.csat ? { csat: patch.csat } : {}),
         ...(patch.unread !== undefined ? { unread: patch.unread } : {}),
