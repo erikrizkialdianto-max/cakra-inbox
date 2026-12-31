@@ -1,13 +1,15 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { sendViaWaPulse } from "@/lib/bridge";
+import { sendWhatsAppText } from "@/lib/whatsapp";
 import { appendAgentMessage, getConversation } from "@/lib/store";
 
 const schema = z.object({ text: z.string().min(1).max(4000) });
 
 /**
- * POST balasan agen: simpan ke percakapan lokal, lalu teruskan ke WhatsApp
- * prospek lewat WaPulse (`POST /api/inbox/send`, HMAC).
+ * POST balasan agen: simpan ke percakapan lokal, lalu kirim ke WhatsApp
+ * prospek — utama lewat soket CakraInbox sendiri; bila soketnya belum
+ * terhubung, fallback lewat jembatan WaPulse (`POST /api/inbox/send`).
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -20,6 +22,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   }
 
   const updated = appendAgentMessage(id, parsed.data.text);
-  const delivered = await sendViaWaPulse(conv.phone, parsed.data.text);
+  let delivered = false;
+  try {
+    await sendWhatsAppText(conv.phone, parsed.data.text);
+    delivered = true;
+  } catch {
+    delivered = await sendViaWaPulse(conv.phone, parsed.data.text);
+  }
   return NextResponse.json({ ok: true, delivered, conversation: updated });
 }
