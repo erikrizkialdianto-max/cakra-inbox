@@ -44,6 +44,21 @@ function authDir(): string {
     : path.join(process.cwd(), "data", "baileys-auth");
 }
 
+/** Nama profil pengirim dari payload upsert bila pushName kosong. */
+function participantProfileName(msg: any): string {
+  const candidates = [
+    msg?.sender?.pushName,
+    msg?.participant?.pushName,
+    msg?.key?.pushName,
+    msg?.message?.senderKeyDistributionMessage?.senderName,
+  ];
+  for (const c of candidates) {
+    const t = String(c ?? "").trim();
+    if (t && !/^\d+$/.test(t)) return t;
+  }
+  return "";
+}
+
 export function getWaStatus() {
   const s = state();
   return { state: s.status, qrDataUrl: s.status === "connected" ? null : s.qrDataUrl, phone: s.phone };
@@ -130,19 +145,50 @@ export async function ensureWaStarted(): Promise<void> {
       }
     });
 
-    sock.ev.on("messages.upsert", async ({ messages }: { messages: any[] }) => {
+    sock.ev.on("messages.upsert", async ({ messages, type }: { messages: any[]; type?: string }) => {
       for (const msg of messages) {
         const jid: string | undefined = msg?.key?.remoteJid;
-        if (!jid?.endsWith("@s.whatsapp.net") || !msg?.key?.id) continue;
+        // Diagnosa: catat setiap upsert agar penerimaan pesan terlihat di log.
+        console.log(
+          `[cakra-inbox] upsert type=${type ?? "?"} jid=${jid ?? "-"} fromMe=${Boolean(msg?.key?.fromMe)} id=${msg?.key?.id ?? "-"}`,
+        );
+        const isPn = jid?.endsWith("@s.whatsapp.net");
+        const isLid = jid?.endsWith("@lid");
+        if (!jid || (!isPn && !isLid) || !msg?.key?.id) continue;
         const content =
           msg.message?.conversation ||
           msg.message?.extendedTextMessage?.text ||
           "";
         if (!content.trim()) continue;
+        // Nomor HP tujuan: PN langsung; LID dipetakan lewat signalRepository
+        // (participantPn / participantAlt), fallback ke digit LID itu sendiri.
+        let phone = jid.split("@")[0].split(":")[0];
+        if (isLid) {
+          const alt: string =
+            msg.key.participantAlt || msg.participantPn || msg.key.remoteJidAlt || "";
+          if (alt.endsWith("@s.whatsapp.net")) {
+            phone = alt.split("@")[0].split(":")[0];
+          } else {
+            try {
+              const mapped = await sock.signalRepository?.lidMapping
+                ?.getPNForLID(jid)
+                .catch(() => null);
+              if (mapped) phone = String(mapped).split("@")[0].split(":")[0];
+            } catch {
+              /* pakai digit LID apa adanya */
+            }
+          }
+        }
         ingestEvent({
           externalId: String(msg.key.id),
-          phone: jid.split("@")[0].split(":")[0],
-          senderName: msg.pushName || "",
+          phone,
+          // pushName pada pesan LID bisa kosong — nama kontak asli diambil
+          // dari profil pengirim yang Baileys sediakan di key/message.
+          senderName:
+            msg.pushName ||
+            msg.key?.participantPn ||
+            participantProfileName(msg) ||
+            "",
           text: content,
           timestamp: new Date((msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000).toISOString(),
           fromMe: Boolean(msg.key.fromMe),
