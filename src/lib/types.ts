@@ -50,7 +50,14 @@ export interface Conversation {
   lastAt: string;
   messages: Message[];
   /** Draf balasan AI yang menunggu persetujuan manusia sebelum dikirim. */
-  pendingAiDraft?: { text: string; citations: number; confidence: number; createdAt: string };
+  pendingAiDraft?: {
+    text: string;
+    citations: number;
+    confidence: number;
+    createdAt: string;
+    /** true bila teks ini pesan aman karena LLM gagal (bukan dari dokumen). */
+    fallback?: boolean;
+  };
   csat?: 1 | 2 | 3 | 4 | 5;
 }
 
