@@ -230,7 +230,7 @@ export async function getConversation(id: string): Promise<Conversation | null> 
 /** Simpan draf AI yang menunggu persetujuan (tidak dikirim ke WhatsApp). */
 export async function setPendingAiDraft(
   id: string,
-  draft: { text: string; citations: number; confidence: number; createdAt: string },
+  draft: { text: string; citations: number; confidence: number; createdAt: string; fallback?: boolean },
 ): Promise<Conversation | null> {
   const db = getDb();
   try {

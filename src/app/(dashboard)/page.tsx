@@ -956,11 +956,16 @@ export default function CakraInboxPage() {
 
             {active.pendingAiDraft && (
               <div className="border-t border-brand-200 bg-brand-50 px-5 py-3">
-                <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-brand-800">
+                <p className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs font-semibold text-brand-800">
                   <Bot className="size-3.5" /> Draf AI menunggu persetujuan — belum terkirim
                   <span className="font-mono font-normal tabular-nums text-brand-500">
                     · {active.pendingAiDraft.citations} sitasi · skor {active.pendingAiDraft.confidence.toFixed(2)}
                   </span>
+                  {active.pendingAiDraft.fallback && (
+                    <span className="rounded-full bg-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                      FALLBACK AMAN — LLM gagal, bukan jawaban dari dokumen
+                    </span>
+                  )}
                 </p>
                 <p className="mb-2 whitespace-pre-wrap rounded-lg border border-brand-200 bg-white px-3 py-2 text-sm text-slate-700">
                   {active.pendingAiDraft.text}

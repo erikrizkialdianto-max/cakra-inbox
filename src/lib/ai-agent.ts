@@ -11,6 +11,8 @@ export interface AiAskResult {
   citations: Array<{ source?: string }>;
   confidence: number;
   refused: boolean;
+  /** "pesan-aman" bila LLM OnPrem gagal dan server menjawab teks aman. */
+  fallback?: string;
 }
 
 const ONPREM_BASE = () =>
@@ -40,14 +42,33 @@ async function onpremToken(): Promise<string> {
   return j.token;
 }
 
-/** Tanya OnPrem (mode ekstraktif bersitasi). */
+/**
+ * Bersihkan teks jawaban OnPrem: dekode entitas HTML dan buang header crawl
+ * ("Sumber: <url> Diambil: <waktu>") yang ikut tersalin mode ekstraktif.
+ */
+export function bersihkanTeksJawaban(teks: string): string {
+  return teks
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/Sumber:\s*\S+\s*Diambil:\s*\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Tanya OnPrem mode generatif (prompt layanan pelanggan); OnPrem sendiri
+ *  jatuh ke ekstraktif bila Ollama bermasalah. Timeout diperpanjang karena
+ *  model lokal lebih lambat daripada ekstraktif. */
 export async function askOnprem(question: string): Promise<AiAskResult> {
   const token = await onpremToken();
   const res = await fetch(ONPREM_BASE() + "/ask", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ pertanyaan: question }),
-    signal: AbortSignal.timeout(60000),
+    body: JSON.stringify({ pertanyaan: question, mode: "llm" }),
+    signal: AbortSignal.timeout(180000),
   });
   if (!res.ok) throw new Error(`OnPrem /ask HTTP ${res.status}`);
   const j = (await res.json()) as {
@@ -58,12 +79,13 @@ export async function askOnprem(question: string): Promise<AiAskResult> {
     alasan?: string;
   };
   return {
-    answer: String(j.jawaban ?? "").trim(),
+    answer: bersihkanTeksJawaban(String(j.jawaban ?? "")),
     citations: Array.isArray(j.sitasi)
       ? j.sitasi.map((s) => ({ source: s.sumber }))
       : [],
     confidence: Number(j.skor_teratas ?? 0),
     refused: Boolean(j.ditolak) || /tidak ditemukan|tidak tersedia/i.test(String(j.alasan ?? "")),
+    fallback: typeof (j as { fallback?: unknown }).fallback === "string" ? (j as { fallback: string }).fallback : undefined,
   };
 }
 
@@ -107,7 +129,27 @@ export async function draftAiReplyForMessage(
     return { drafted: false, reason: "onprem-unavailable" };
   }
 
-  const confident = result.citations.length > 0 && result.confidence >= 0.05 && !result.refused;
+  // Fallback pesan-aman: LLM gagal — draf berisi teks aman yang ditandai
+  // eksplisit, BUKAN teks chunk. Agen tetap harus menekan Setujui & Kirim.
+  if (result.fallback === "pesan-aman" && result.answer) {
+    await setPendingAiDraft(conversationId, {
+      text: result.answer,
+      citations: 0,
+      confidence: 0,
+      createdAt: new Date().toISOString(),
+      fallback: true,
+    });
+    console.log(`[ai-agent] draf fallback aman (${conversationId})`);
+    return { drafted: true, reason: "fallback-pesan-aman", answer: result.answer };
+  }
+
+  // Sapaan murni dari OnPrem tidak punya sitasi/skor — teksnya tidak memuat
+  // klaim faktual, jadi layak jadi draf. Jawaban faktual wajib sitasi dan
+  // skor relevansi memadai (ambang 0.30; skor lama 0.05 meloloskan chunk judul).
+  const sapaanMurni = /ada yang bisa kami bantu/i.test(result.answer);
+  const confident =
+    sapaanMurni ||
+    (result.citations.length > 0 && result.confidence >= 0.3 && !result.refused);
   if (!confident || !result.answer) {
     console.log(`[ai-agent] tanpa draf, serahkan ke manusia (${conversationId}): skor=${result.confidence}`);
     return { drafted: false, reason: "not-confident" };

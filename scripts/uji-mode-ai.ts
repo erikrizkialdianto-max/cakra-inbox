@@ -37,6 +37,10 @@ async function main(): Promise<void> {
   const draf = await draftAiReplyForMessage(conv.id, "Halo, info syarat jadi agen area Malang");
   const sesudahDraf = await getConversation(conv.id);
   console.log("mode draf:", draf.reason, "status:", sesudahDraf?.status, "pending:", sesudahDraf?.pendingAiDraft ? "ADA" : "tidak ada");
+  if (sesudahDraf?.pendingAiDraft) {
+    console.log("teks draf:", sesudahDraf.pendingAiDraft.text.slice(0, 300));
+    console.log("sitasi:", sesudahDraf.pendingAiDraft.citations, "skor:", sesudahDraf.pendingAiDraft.confidence, "fallback:", sesudahDraf.pendingAiDraft.fallback ?? false);
+  }
 
   await db.conversation.delete({ where: { id: conv.id } });
   console.log("percakapan uji dihapus");
