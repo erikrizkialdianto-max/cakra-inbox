@@ -6,7 +6,6 @@ import {
   Bell,
   Bot,
   Check,
-  ChevronDown,
   Clock3,
   Inbox,
   LayoutGrid,
@@ -692,12 +691,14 @@ export default function CakraInboxPage() {
                     <p className="flex items-center gap-2 text-sm text-emerald-600">
                       <Check className="size-4" /> Terhubung — pesan prospek masuk langsung ke inbox ini.
                     </p>
-                    <button
-                      onClick={logoutWa}
-                      className="mt-3 flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-100"
-                    >
-                      <LogOut className="size-3.5" /> Putuskan WhatsApp
-                    </button>
+                    {me?.role === "SUPER_ADMIN" && (
+                      <button
+                        onClick={logoutWa}
+                        className="mt-3 flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-100"
+                      >
+                        <LogOut className="size-3.5" /> Putuskan WhatsApp
+                      </button>
+                    )}
                   </div>
                 ) : wa.qrDataUrl ? (
                   <div className="mt-3">
@@ -711,12 +712,16 @@ export default function CakraInboxPage() {
                 ) : (
                   <div className="mt-3">
                     <p className="text-sm text-slate-500">Menyiapkan koneksi WhatsApp… QR pairing akan muncul di sini.</p>
-                    <button
-                      onClick={startWa}
-                      className="mt-2 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
-                    >
-                      Mulai pairing WhatsApp
-                    </button>
+                    {me?.role === "SUPER_ADMIN" ? (
+                      <button
+                        onClick={startWa}
+                        className="mt-2 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand-700"
+                      >
+                        Mulai pairing WhatsApp
+                      </button>
+                    ) : (
+                      <p className="mt-1 text-xs text-slate-400">Pairing WhatsApp hanya oleh Super Admin.</p>
+                    )}
                   </div>
                 )}
               </div>
@@ -741,9 +746,6 @@ export default function CakraInboxPage() {
             <h1 className="text-base font-bold">
               Inbox <span className="font-normal text-slate-400">· PT Cakra Guna Karya Nusa</span>
             </h1>
-            <button className="rounded-full p-1 text-slate-400 hover:bg-slate-100">
-              <ChevronDown className="size-4" />
-            </button>
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">
             Prospek dari Meta Ads, TikTok &amp; website — satu tempat.{" "}
