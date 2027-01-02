@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { isApiUser, requireApiUser } from "@/lib/auth/guard";
+import { isApiUser, requireRole } from "@/lib/auth/guard";
+import { PERAN_BOLEH_SETUJUI_DRAF } from "@/lib/auth/roles";
 import { sendViaWaPulse } from "@/lib/bridge";
 import { sendWhatsAppText } from "@/lib/whatsapp";
 import {
@@ -15,7 +16,7 @@ import {
  * mengirim -> terkirim (draf dibersihkan) / gagal (draf tetap menunggu).
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const auth = await requireApiUser();
+  const auth = await requireRole(PERAN_BOLEH_SETUJUI_DRAF);
   if (!isApiUser(auth)) return auth;
 
   const { id } = await params;
