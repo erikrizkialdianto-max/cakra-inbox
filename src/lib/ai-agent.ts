@@ -62,12 +62,12 @@ export function bersihkanTeksJawaban(teks: string): string {
 /** Tanya OnPrem mode generatif (prompt layanan pelanggan); OnPrem sendiri
  *  jatuh ke ekstraktif bila Ollama bermasalah. Timeout diperpanjang karena
  *  model lokal lebih lambat daripada ekstraktif. */
-export async function askOnprem(question: string): Promise<AiAskResult> {
+export async function askOnprem(question: string, intent?: string): Promise<AiAskResult> {
   const token = await onpremToken();
   const res = await fetch(ONPREM_BASE() + "/ask", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ pertanyaan: question, mode: "llm" }),
+    body: JSON.stringify({ pertanyaan: question, mode: "llm", ...(intent ? { intent } : {}) }),
     signal: AbortSignal.timeout(180000),
   });
   if (!res.ok) throw new Error(`OnPrem /ask HTTP ${res.status}`);
@@ -126,7 +126,7 @@ export async function draftAiReplyForMessage(
 
   let result: AiAskResult;
   try {
-    result = await askOnprem(context);
+    result = await askOnprem(context, conv.intent);
   } catch (e) {
     console.warn("[ai-agent] OnPrem tidak terjangkau:", e instanceof Error ? e.message : e);
     return { drafted: false, reason: "onprem-unavailable" };
