@@ -1,4 +1,5 @@
 import { getConversation, setPendingAiDraft } from "./store";
+import { buildCopilotReply } from "./ai-copilot";
 
 /**
  * Agen AI CakraInbox: menyusun draf balasan dari OnPrem AI (dokumen
@@ -62,12 +63,16 @@ export function bersihkanTeksJawaban(teks: string): string {
 /** Tanya OnPrem mode generatif (prompt layanan pelanggan); OnPrem sendiri
  *  jatuh ke ekstraktif bila Ollama bermasalah. Timeout diperpanjang karena
  *  model lokal lebih lambat daripada ekstraktif. */
-export async function askOnprem(question: string, intent?: string): Promise<AiAskResult> {
+export async function askOnprem(
+  question: string,
+  intent?: string,
+  mode: "llm" | "ekstraktif" = "llm",
+): Promise<AiAskResult> {
   const token = await onpremToken();
   const res = await fetch(ONPREM_BASE() + "/ask", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ pertanyaan: question, mode: "llm", ...(intent ? { intent } : {}) }),
+    body: JSON.stringify({ pertanyaan: question, mode, ...(intent ? { intent } : {}) }),
     signal: AbortSignal.timeout(180000),
   });
   if (!res.ok) throw new Error(`OnPrem /ask HTTP ${res.status}`);
@@ -124,6 +129,72 @@ export async function draftAiReplyForMessage(
     `Konteks percakapan (PT Cakra Guna Karya Nusa): sumber=${conv.source}, kota=${conv.city || "-"}, ` +
     `kategori=${conv.category}. Pertanyaan pelanggan: ${customerText}`;
 
+  // Sapaan murni: balas langsung tanpa OnPrem/cloud (tidak ada fakta).
+  if (
+    /^(halo|hai|hei|hello|hallo|selamat (pagi|siang|sore|malam)|assalamu'alaikum)[\s,!.]*((kak|mbak|mas|pak|bu|gan|sis)[\s,!.]*)?$/i.test(
+      customerText.trim(),
+    )
+  ) {
+    const sapaan = "Halo Kak, ada yang bisa kami bantu?";
+    await setPendingAiDraft(conversationId, {
+      text: sapaan,
+      citations: 0,
+      confidence: 0,
+      createdAt: new Date().toISOString(),
+    });
+    return { drafted: true, reason: "sapaan", answer: sapaan };
+  }
+
+  // Tahap 1 — fakta ekstraktif OnPrem (cepat) dirumuskan copilot cloud
+  // (Gemini → OpenRouter). Sitasi tetap dari metadata OnPrem.
+  // Query pencarian = teks pelanggan mentah: membungkus konteks percakapan
+  // ke query terbukti menggeser hasil ke chunk kontak, bukan daftar syarat.
+  try {
+    const facts = await askOnprem(customerText, conv.intent, "ekstraktif");
+    // Ambang tahap fakta lebih longgar (0.20): skor ekstraktif_qdrant
+    // kurasi untuk pertanyaan santai tercatat 0.257 — gerbang answerability
+    // server sudah menyaring sebelum jawaban dikembalikan (refused=false).
+    const faktaYakin =
+      facts.citations.length > 0 && facts.confidence >= 0.2 && !facts.refused && facts.answer;
+    if (faktaYakin) {
+      const copilot = await buildCopilotReply({
+        facts: `Konteks percakapan: kota=${conv.city || "-"}, kategori=${conv.category}, sumber=${conv.source}.\n${facts.answer}`,
+        customerMessage: customerText,
+        intent: conv.intent,
+        history: conv.messages.slice(-6).map((m) => ({
+          role: m.role === "agent" || m.role === "ai" ? "assistant" : "user",
+          content: m.text,
+        })),
+      });
+      if (copilot.ok && !copilot.shouldEscalate) {
+        await setPendingAiDraft(conversationId, {
+          text: bersihkanTeksJawaban(copilot.reply),
+          citations: facts.citations.length,
+          confidence: facts.confidence,
+          createdAt: new Date().toISOString(),
+        });
+        console.log(
+          `[ai-agent] draf copilot ${copilot.provider} (${conversationId}, ${facts.citations.length} sitasi, skor=${facts.confidence})`,
+        );
+        return { drafted: true, reason: "drafted", answer: copilot.reply };
+      }
+      if (copilot.ok && copilot.shouldEscalate) {
+        await setPendingAiDraft(conversationId, {
+          text: bersihkanTeksJawaban(copilot.reply),
+          citations: 0,
+          confidence: 0,
+          createdAt: new Date().toISOString(),
+          fallback: true,
+        });
+        return { drafted: true, reason: "fallback-pesan-aman", answer: copilot.reply };
+      }
+      console.warn("[ai-agent] copilot gagal, lanjut LLM lokal:", copilot.ok ? "eskalasi tak terduga" : copilot.error);
+    }
+  } catch (e) {
+    console.warn("[ai-agent] tahap fakta/copilot gagal, lanjut LLM lokal:", e instanceof Error ? e.message : e);
+  }
+
+  // Tahap 2 — LLM lokal OnPrem (cadangan bila cloud/fakta tidak meyakinkan).
   let result: AiAskResult;
   try {
     result = await askOnprem(context, conv.intent);
