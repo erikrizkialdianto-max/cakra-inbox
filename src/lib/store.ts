@@ -117,7 +117,7 @@ export async function ingestEvent(evt: IncomingEvent): Promise<Conversation | nu
           city: classified.city,
           source: classified.source,
           category: classified.category,
-          status: "new",
+          status: classified.intent === "komplain" ? "followup" : "new",
           intent: classified.intent,
           assignee: assigneeAwal,
           labels: labelsAwal,

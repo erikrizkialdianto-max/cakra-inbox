@@ -115,6 +115,9 @@ export async function draftAiReplyForMessage(
 ): Promise<AiDraftOutcome> {
   const conv = await getConversation(conversationId);
   if (!conv) return { drafted: false, reason: "conversation-not-found" };
+  // Komplain tidak pernah dibuatkan draf (termasuk jalan pintas kurasi):
+  // diteruskan ke manusia. Intent ditentukan klasifikasi pesan pertama.
+  if (conv.intent === "komplain") return { drafted: false, reason: "komplain-handover" };
   if (conv.aiMode === "mati") return { drafted: false, reason: "ai-mode-off" };
 
   const context =

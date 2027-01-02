@@ -2,7 +2,7 @@ export type SourceChannel = "IG" | "FB" | "TT" | "WEB" | "MANUAL";
 export type Category = "Daftar Agen" | "Grosir" | "SKT" | "SKM" | "SPM" | "LTLN" | "Info Produk" | "Lainnya";
 export type ConvStatus = "new" | "ai" | "ai-review" | "human" | "followup" | "closed";
 export type AiMode = "mati" | "draf" | "otomatis";
-export type Intent = "baru" | "siap_mitra" | "tanya_produk" | "followup" | "closed";
+export type Intent = "baru" | "siap_mitra" | "tanya_produk" | "followup" | "closed" | "komplain";
 
 export type DeliveryStatus = "masuk" | "mengirim" | "terkirim" | "gagal";
 

@@ -11,6 +11,9 @@ export interface Classified {
 const SOURCE_RE = /\(?\bref[:\s]*(ig|fb|tt|web)\b/i;
 const CITY_RE = /area\s+([A-Za-z ]{3,30}?)(?:\(|,|\.|$)/i;
 const PRODUCT_RE = /(skt|skm|spm|l t l n|ltln|on bold|cakra royal|tali roso|potenza|ina bold)/i;
+// Komplain terdeteksi dari kata keluhan — intent ini diteruskan ke manusia
+// tanpa draf AI dan tanpa jalan pintas kurasi (issue #20).
+const KOMPLAIN_RE = /\b(komplain|keluhan|kecewa|tidak puas|mengecewakan|penipuan|menipu|scam|bohong|kesal)\b/i;
 
 const CATEGORY_RULES: Array<{ re: RegExp; category: Category; label: string }> = [
   { re: /daftar agen|jadi agen|kemitraan/i, category: "Daftar Agen", label: "agen-baru" },
@@ -48,12 +51,14 @@ export function classifyIncoming(text: string): Classified {
   }
   if (city) labels.push("routing-area");
 
-  const intent: Intent =
-    category === "Daftar Agen" || category === "SKM" || category === "SKT" || category === "SPM"
+  const intent: Intent = KOMPLAIN_RE.test(text)
+    ? "komplain"
+    : category === "Daftar Agen" || category === "SKM" || category === "SKT" || category === "SPM"
       ? "siap_mitra"
       : category === "Info Produk"
         ? "tanya_produk"
         : "baru";
+  if (intent === "komplain" && !labels.includes("komplain")) labels.push("komplain");
 
   return { source, city, category, intent, labels };
 }
