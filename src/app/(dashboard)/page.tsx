@@ -546,6 +546,7 @@ export default function CakraInboxPage() {
                   </tbody>
                 </table>
               </div>
+              {me?.role !== "SALES" && (
               <div className="mt-5 flex flex-wrap items-center gap-2">
                 <span className="text-sm font-semibold text-slate-700">Export tabulasi ({conversations.length} pelanggan):</span>
                 <button
@@ -567,6 +568,7 @@ export default function CakraInboxPage() {
                   CSV
                 </button>
               </div>
+              )}
             </div>
           ) : (
             <div className="mx-auto max-w-3xl space-y-4">

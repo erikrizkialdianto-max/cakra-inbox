@@ -34,3 +34,19 @@ export async function requireApiUser(): Promise<SessionUser | NextResponse> {
 export function isApiUser(v: SessionUser | NextResponse): v is SessionUser {
   return !(v instanceof NextResponse);
 }
+
+/** API: 401 belum login, 403 bila role tidak diizinkan (matriks Fase 1). */
+export async function requireRole(
+  roles: SessionUser["role"][],
+): Promise<SessionUser | NextResponse> {
+  const user = await currentUser();
+  if (!user) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+  if (!roles.includes(user.role)) {
+    return NextResponse.json({ ok: false, error: "Tidak diizinkan untuk role ini" }, { status: 403 });
+  }
+  return user;
+}
+
+export { bolehPeran } from "./roles";

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isApiUser, requireApiUser } from "@/lib/auth/guard";
+import { findUserById } from "@/lib/repositories/users";
 import { updateConversation } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -26,7 +27,20 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (!parsed.success) {
     return NextResponse.json({ ok: false, error: "Patch tidak valid" }, { status: 400 });
   }
-  const updated = await updateConversation(id, parsed.data);
+  const patch = { ...parsed.data };
+  // Matriks Fase 1: CS/SALES hanya boleh menugaskan ke diri sendiri.
+  // Nama tertugas selalu diambil dari database, bukan dari klien.
+  if (patch.assigneeId !== undefined && patch.assigneeId !== null) {
+    if ((auth.role === "CS" || auth.role === "SALES") && patch.assigneeId !== auth.id) {
+      return NextResponse.json({ ok: false, error: "CS/Sales hanya dapat menugaskan ke diri sendiri" }, { status: 403 });
+    }
+    const tertuju = await findUserById(patch.assigneeId).catch(() => null);
+    if (!tertuju || !tertuju.isActive) {
+      return NextResponse.json({ ok: false, error: "User tujuan tidak ditemukan atau nonaktif" }, { status: 400 });
+    }
+    patch.assignee = tertuju.name;
+  }
+  const updated = await updateConversation(id, patch);
   if (!updated) {
     return NextResponse.json({ ok: false, error: "Percakapan tidak ditemukan" }, { status: 404 });
   }

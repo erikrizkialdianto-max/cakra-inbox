@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isApiUser, requireApiUser } from "@/lib/auth/guard";
+import { isApiUser, requireApiUser, requireRole } from "@/lib/auth/guard";
+import { PERAN_BOLEH_KELOLA_SETTING } from "@/lib/auth/roles";
 import { createCannedResponse, listCannedResponses } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +18,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  const auth = await requireApiUser();
+  const auth = await requireRole(PERAN_BOLEH_KELOLA_SETTING);
   if (!isApiUser(auth)) return auth;
   const parsed = schema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { appCommitSha } from "@/lib/env";
-import { getWaStatus, ensureWaStarted } from "@/lib/whatsapp";
+import { getWaStatus } from "@/lib/whatsapp";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +17,6 @@ export async function GET() {
   } catch {
     dbOk = false;
   }
-  void ensureWaStarted().catch(() => null);
   const wa = getWaStatus();
   const body = {
     ok: dbOk,
