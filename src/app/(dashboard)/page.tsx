@@ -748,9 +748,9 @@ export default function CakraInboxPage() {
             </h1>
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Prospek dari Meta Ads, TikTok &amp; website — satu tempat.{" "}
+            Prospek WhatsApp (termasuk dari iklan Meta/TikTok) dalam satu inbox.{" "}
             <span className={live ? "font-semibold text-emerald-600" : "font-semibold text-amber-600"}>
-              {live ? "● Gateway WaPulse terhubung" : "● Mode demo lokal"}
+              {live ? "● Server CakraInbox terhubung" : "● Menghubungkan ke server…"}
             </span>
           </p>
           <div className="relative mt-3">
