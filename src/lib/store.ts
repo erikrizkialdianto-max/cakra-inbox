@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { getDb } from "./db";
 import { classifyIncoming } from "./classify";
 import { AUTOMATION_RULES, CANNED_RESPONSES, SALES_AREAS } from "./data";
@@ -251,9 +251,11 @@ export async function clearPendingAiDraft(id: string): Promise<void> {
   const db = getDb();
   const row = await db.conversation.findUnique({ where: { id }, select: { pendingAiDraft: true, status: true } });
   if (!row?.pendingAiDraft) return;
+  // DbNull, BUKAN undefined: di Prisma `undefined` berarti "jangan ubah
+  // kolom ini" sehingga draf tidak pernah terhapus (bug tombol Tolak).
   await db.conversation.update({
     where: { id },
-    data: { pendingAiDraft: undefined, ...(row.status === "ai-review" ? { status: "human" } : {}) },
+    data: { pendingAiDraft: Prisma.DbNull, ...(row.status === "ai-review" ? { status: "human" } : {}) },
   });
   publishInboxEvent("conversations");
 }
